@@ -11,11 +11,15 @@ import {
   getReportesService,
   type ControlFacturaGuardar,
   type ControlFacturaItem,
+  type ControlFacturaValidada,
   type SociedadEfectividad,
 } from "../../services/reportesService";
 import { formatCurrency, formatNumber } from "../../utils/format";
+import { generarPdfRelacionFacturasCobranza } from "./generarPdfRelacionFacturasCobranza";
 
 const SOCIEDADES: SociedadEfectividad[] = ["CODIALUB", "CODIAL"];
+
+type PestañaControl = "pendientes" | "validadas";
 
 function sociedadDesdeEmpresa(
   idEmpresa: number | null | undefined,
@@ -47,7 +51,11 @@ function opcionesUnicas(valores: string[]): string[] {
 }
 
 function claveFila(row: ControlFacturaItem): string {
-  return `${row.sociedad}::${row.docNum}`;
+  return `${(row.sociedad ?? "").trim().toUpperCase()}::${row.docNum}::${(
+    row.whsCode ?? ""
+  )
+    .trim()
+    .toUpperCase()}`;
 }
 
 function fechaIso(valor: string | null | undefined): string {
@@ -57,7 +65,10 @@ function fechaIso(valor: string | null | undefined): string {
   return d.toISOString();
 }
 
-function toPayload(row: ControlFacturaItem): ControlFacturaGuardar {
+function toPayload(
+  row: ControlFacturaItem,
+  idUsuarioCreacion: number,
+): ControlFacturaGuardar {
   return {
     docNum: row.docNum,
     docDate: fechaIso(row.docDate),
@@ -68,8 +79,40 @@ function toPayload(row: ControlFacturaItem): ControlFacturaGuardar {
     slpName: row.slpName,
     docTotal: row.docTotal,
     almacen: row.whsCode,
+    tipoDocumento: row.condicion,
+    docRelacionado: row.docRelacionado,
+    idUsuarioCreacion,
     validar: true,
   };
+}
+
+function filtrarFacturas(
+  origen: ControlFacturaItem[],
+  busqueda: string,
+  filtroRuta: string,
+  filtroVendedor: string,
+  filtroAlmacen: string,
+): ControlFacturaItem[] {
+  const q = busqueda.trim().toLowerCase();
+  return origen.filter((f) => {
+    if (filtroRuta && f.ruta !== filtroRuta) return false;
+    if (filtroVendedor && f.slpName !== filtroVendedor) return false;
+    if (filtroAlmacen && f.whsCode !== filtroAlmacen) return false;
+    if (!q) return true;
+    const hay = [
+      f.docNum,
+      f.cardCode,
+      f.cardName,
+      f.ruta,
+      f.slpName,
+      f.whsCode,
+      f.sociedad,
+      f.docRelacionado,
+    ]
+      .join(" ")
+      .toLowerCase();
+    return hay.includes(q);
+  });
 }
 
 export default function ControlFacturas() {
@@ -81,6 +124,7 @@ export default function ControlFacturas() {
   const [fechaInicio, setFechaInicio] = useState(defaults.fechaInicio);
   const [fechaFin, setFechaFin] = useState(defaults.fechaFin);
   const [sociedad, setSociedad] = useState<SociedadEfectividad | "">("");
+  const [pestaña, setPestaña] = useState<PestañaControl>("pendientes");
   const [busqueda, setBusqueda] = useState("");
   const [filtroRuta, setFiltroRuta] = useState("");
   const [filtroVendedor, setFiltroVendedor] = useState("");
@@ -89,7 +133,8 @@ export default function ControlFacturas() {
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
-  const [facturas, setFacturas] = useState<ControlFacturaItem[]>([]);
+  const [pendientes, setPendientes] = useState<ControlFacturaItem[]>([]);
+  const [validadas, setValidadas] = useState<ControlFacturaValidada[]>([]);
   const [seleccionadas, setSeleccionadas] = useState<Set<string>>(
     () => new Set(),
   );
@@ -98,6 +143,8 @@ export default function ControlFacturas() {
     null,
   );
   const [contextoListo, setContextoListo] = useState(false);
+
+  const esPendientes = pestaña === "pendientes";
 
   useEffect(() => {
     let cancelled = false;
@@ -136,13 +183,25 @@ export default function ControlFacturas() {
     setLoading(true);
     setError(null);
     setExito(null);
+    const filtros: {
+      fechaInicio: string;
+      fechaFin: string;
+      sociedad: SociedadEfectividad | "" | null;
+    } = {
+      fechaInicio,
+      fechaFin,
+      sociedad: sociedad || null,
+    };
     try {
-      const data = await getReportesService.getControlFacturas({
-        fechaInicio,
-        fechaFin,
-        sociedad: sociedad || null,
-      });
-      setFacturas(data.facturas);
+      const [sap, guardadas] = await Promise.all([
+        getReportesService.getControlFacturas(filtros),
+        getReportesService.getControlFacturasValidadas(filtros),
+      ]);
+      const clavesValidadas = new Set(guardadas.map(claveFila));
+      setPendientes(
+        sap.facturas.filter((f) => !clavesValidadas.has(claveFila(f))),
+      );
+      setValidadas(guardadas);
       setSeleccionadas(new Set());
       setFiltroRuta("");
       setFiltroVendedor("");
@@ -150,7 +209,8 @@ export default function ControlFacturas() {
       setConsultado(true);
     } catch (err) {
       console.error(err);
-      setFacturas([]);
+      setPendientes([]);
+      setValidadas([]);
       setConsultado(true);
       setError(
         err instanceof Error
@@ -169,40 +229,32 @@ export default function ControlFacturas() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contextoListo]);
 
+  const origen = esPendientes ? pendientes : validadas;
+
   const rutas = useMemo(
-    () => opcionesUnicas(facturas.map((f) => f.ruta)),
-    [facturas],
+    () => opcionesUnicas(origen.map((f) => f.ruta)),
+    [origen],
   );
   const vendedores = useMemo(
-    () => opcionesUnicas(facturas.map((f) => f.slpName)),
-    [facturas],
+    () => opcionesUnicas(origen.map((f) => f.slpName)),
+    [origen],
   );
   const almacenes = useMemo(
-    () => opcionesUnicas(facturas.map((f) => f.whsCode)),
-    [facturas],
+    () => opcionesUnicas(origen.map((f) => f.whsCode)),
+    [origen],
   );
 
-  const filas = useMemo(() => {
-    const q = busqueda.trim().toLowerCase();
-    return facturas.filter((f) => {
-      if (filtroRuta && f.ruta !== filtroRuta) return false;
-      if (filtroVendedor && f.slpName !== filtroVendedor) return false;
-      if (filtroAlmacen && f.whsCode !== filtroAlmacen) return false;
-      if (!q) return true;
-      const hay = [
-        f.docNum,
-        f.cardCode,
-        f.cardName,
-        f.ruta,
-        f.slpName,
-        f.whsCode,
-        f.sociedad,
-      ]
-        .join(" ")
-        .toLowerCase();
-      return hay.includes(q);
-    });
-  }, [busqueda, facturas, filtroAlmacen, filtroRuta, filtroVendedor]);
+  const filas = useMemo(
+    () =>
+      filtrarFacturas(
+        origen,
+        busqueda,
+        filtroRuta,
+        filtroVendedor,
+        filtroAlmacen,
+      ),
+    [busqueda, filtroAlmacen, filtroRuta, filtroVendedor, origen],
+  );
 
   const totalImporte = useMemo(
     () => filas.reduce((acc, f) => acc + (f.docTotal ?? 0), 0),
@@ -215,11 +267,11 @@ export default function ControlFacturas() {
 
   const clavesVisibles = useMemo(() => filas.map(claveFila), [filas]);
   const todasVisiblesSeleccionadas =
+    esPendientes &&
     clavesVisibles.length > 0 &&
     clavesVisibles.every((k) => seleccionadas.has(k));
-  const algunasVisiblesSeleccionadas = clavesVisibles.some((k) =>
-    seleccionadas.has(k),
-  );
+  const algunasVisiblesSeleccionadas =
+    esPendientes && clavesVisibles.some((k) => seleccionadas.has(k));
 
   const toggleFila = (row: ControlFacturaItem) => {
     const clave = claveFila(row);
@@ -243,9 +295,19 @@ export default function ControlFacturas() {
     });
   };
 
+  const cambiarPestaña = (next: PestañaControl) => {
+    setPestaña(next);
+    setFiltroRuta("");
+    setFiltroVendedor("");
+    setFiltroAlmacen("");
+    setBusqueda("");
+  };
+
   const guardar = async () => {
-    const pendientes = facturas.filter((f) => seleccionadas.has(claveFila(f)));
-    if (pendientes.length === 0) {
+    const porValidar = pendientes.filter((f) =>
+      seleccionadas.has(claveFila(f)),
+    );
+    if (porValidar.length === 0) {
       setError("Seleccione al menos una factura para validar.");
       return;
     }
@@ -254,14 +316,35 @@ export default function ControlFacturas() {
     setExito(null);
     try {
       await getReportesService.guardarControlFacturas(
-        pendientes.map(toPayload),
+        porValidar.map((row) => toPayload(row, user?.idUsuario ?? 0)),
       );
-      setSeleccionadas(new Set());
-      setExito(
-        `Se guardaron ${pendientes.length} factura${
-          pendientes.length === 1 ? "" : "s"
-        }.`,
-      );
+      const mensaje = `Se validaron ${porValidar.length} factura${
+        porValidar.length === 1 ? "" : "s"
+      }.`;
+      await cargar();
+      setExito(mensaje);
+      try {
+        await generarPdfRelacionFacturasCobranza({
+          fechaEmision: new Date(),
+          fechaInicio,
+          fechaFin,
+          sociedad: sociedad || "Todas",
+          generadoPor: user?.fullname || undefined,
+          empresa: contexto?.empresa || undefined,
+          facturas: porValidar.map((row) => ({
+            ...row,
+            idControl: 0,
+            tipoDocumento: row.condicion,
+            fechaCreacion: new Date().toISOString(),
+            validar: true,
+          })),
+        });
+      } catch (pdfErr) {
+        console.error(pdfErr);
+        setError(
+          "Las facturas se guardaron, pero no se pudo abrir el PDF. Permita ventanas emergentes e intente de nuevo.",
+        );
+      }
     } catch (err) {
       console.error(err);
       setError(
@@ -279,6 +362,8 @@ export default function ControlFacturas() {
     const headers = [
       "Sociedad",
       "Folio",
+      "DocRelacionado",
+      "Condición",
       "Fecha",
       "Código cliente",
       "Cliente",
@@ -286,6 +371,7 @@ export default function ControlFacturas() {
       "Vendedor",
       "Almacén",
       "Total",
+      ...(esPendientes ? [] : ["Validada el"]),
     ];
     const lines = [
       headers.join(","),
@@ -293,6 +379,8 @@ export default function ControlFacturas() {
         [
           r.sociedad,
           r.docNum,
+          r.docRelacionado,
+          r.condicion,
           formatFechaCorta(r.docDate),
           r.cardCode,
           r.cardName,
@@ -300,6 +388,13 @@ export default function ControlFacturas() {
           r.slpName,
           r.whsCode,
           r.docTotal,
+          ...(esPendientes
+            ? []
+            : [
+                formatFechaCorta(
+                  (r as ControlFacturaValidada).fechaCreacion,
+                ),
+              ]),
         ]
           .map(csvEscape)
           .join(","),
@@ -311,10 +406,14 @@ export default function ControlFacturas() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `control_facturas_${fechaInicio}_${fechaFin}.csv`;
+    a.download = `${
+      esPendientes ? "control_facturas_pendientes" : "facturas_validadas"
+    }_${fechaInicio}_${fechaFin}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
+
+  const emptyColSpan = esPendientes ? 12 : 13;
 
   return (
     <div className="min-w-0 space-y-6">
@@ -328,7 +427,9 @@ export default function ControlFacturas() {
             Control de Facturas
           </h1>
           <p className="mt-1 text-gray-500 dark:text-gray-400">
-            Facturas emitidas en el periodo, por sociedad, ruta y vendedor.
+            {esPendientes
+              ? "Facturas del periodo que aún no se han validado."
+              : "Facturas ya guardadas en ControlFacturas."}
           </p>
           {contexto?.empresa || contexto?.sucursal ? (
             <p className="mt-1 text-xs text-gray-600 dark:text-gray-300">
@@ -338,16 +439,18 @@ export default function ControlFacturas() {
           ) : null}
         </div>
         <div className="flex flex-col gap-2 sm:flex-row">
-          <button
-            type="button"
-            onClick={() => void guardar()}
-            disabled={seleccionadas.size === 0 || guardando || loading}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
-          >
-            <Save className={`h-4 w-4 ${guardando ? "animate-pulse" : ""}`} />
-            Guardar
-            {seleccionadas.size > 0 ? ` (${seleccionadas.size})` : ""}
-          </button>
+          {esPendientes ? (
+            <button
+              type="button"
+              onClick={() => void guardar()}
+              disabled={seleccionadas.size === 0 || guardando || loading}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              <Save className={`h-4 w-4 ${guardando ? "animate-pulse" : ""}`} />
+              Guardar
+              {seleccionadas.size > 0 ? ` (${seleccionadas.size})` : ""}
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={exportarCsv}
@@ -429,6 +532,49 @@ export default function ControlFacturas() {
           Consultar
         </button>
       </form>
+
+      <nav
+        className="flex flex-wrap gap-1 border-b border-gray-200 dark:border-gray-700"
+        aria-label="Estado de facturas"
+      >
+        {(
+          [
+            {
+              id: "pendientes" as const,
+              label: "Pendientes",
+              count: pendientes.length,
+            },
+            {
+              id: "validadas" as const,
+              label: "Facturas Validadas",
+              count: validadas.length,
+            },
+          ] as const
+        ).map((tab) => {
+          const activa = pestaña === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => cambiarPestaña(tab.id)}
+              className={`-mb-px px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
+                activa
+                  ? "border-brand-500 text-brand-600 dark:text-brand-400"
+                  : "border-transparent text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200"
+              }`}
+            >
+              {tab.label}
+              <span
+                className={`ml-1.5 tabular-nums ${
+                  activa ? "" : "text-gray-400 dark:text-gray-500"
+                }`}
+              >
+                ({formatNumber(tab.count)})
+              </span>
+            </button>
+          );
+        })}
+      </nav>
 
       <div className="flex flex-col gap-3 rounded-lg border border-gray-200 bg-white p-3 shadow-sm dark:border-gray-700 dark:bg-gray-800 sm:flex-row sm:flex-wrap sm:items-end">
         <div className="w-full sm:min-w-[220px] sm:flex-1">
@@ -521,8 +667,8 @@ export default function ControlFacturas() {
           { label: "Importe", value: formatCurrency(totalImporte) },
           { label: "Clientes", value: formatNumber(clientesUnicos) },
           {
-            label: "Consultadas",
-            value: formatNumber(facturas.length),
+            label: esPendientes ? "Pendientes" : "Validadas",
+            value: formatNumber(origen.length),
           },
         ].map((kpi) => (
           <div
@@ -555,31 +701,43 @@ export default function ControlFacturas() {
           <table className="min-w-full divide-y divide-gray-200 text-sm dark:divide-gray-700">
             <thead className="bg-gray-50 dark:bg-gray-900/50">
               <tr>
-                <th className="px-3 py-2 text-center font-medium text-gray-600 dark:text-gray-300">
-                  <label className="inline-flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={todasVisiblesSeleccionadas}
-                      ref={(el) => {
-                        if (el) {
-                          el.indeterminate =
-                            algunasVisiblesSeleccionadas &&
-                            !todasVisiblesSeleccionadas;
-                        }
-                      }}
-                      onChange={toggleTodasVisibles}
-                      disabled={filas.length === 0 || loading || guardando}
-                      className="h-4 w-4 rounded border-gray-300"
-                      aria-label="Seleccionar todas"
-                    />
-                    Validar
-                  </label>
-                </th>
+                {esPendientes ? (
+                  <th className="px-3 py-2 text-center font-medium text-gray-600 dark:text-gray-300">
+                    <label className="inline-flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={todasVisiblesSeleccionadas}
+                        ref={(el) => {
+                          if (el) {
+                            el.indeterminate =
+                              algunasVisiblesSeleccionadas &&
+                              !todasVisiblesSeleccionadas;
+                          }
+                        }}
+                        onChange={toggleTodasVisibles}
+                        disabled={filas.length === 0 || loading || guardando}
+                        className="h-4 w-4 rounded border-gray-300"
+                        aria-label="Seleccionar todas"
+                      />
+                      Validar
+                    </label>
+                  </th>
+                ) : (
+                  <th className="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-300">
+                    Estatus
+                  </th>
+                )}
                 <th className="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-300">
                   Sociedad
                 </th>
                 <th className="px-3 py-2 text-right font-medium text-gray-600 dark:text-gray-300">
                   Folio
+                </th>
+                <th className="px-3 py-2 text-right font-medium text-gray-600 dark:text-gray-300">
+                  Doc relacionado
+                </th>
+                <th className="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-300">
+                  {esPendientes ? "Condición" : "Tipo documento"}
                 </th>
                 <th className="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-300">
                   Fecha
@@ -602,13 +760,18 @@ export default function ControlFacturas() {
                 <th className="px-3 py-2 text-right font-medium text-gray-600 dark:text-gray-300">
                   Total
                 </th>
+                {esPendientes ? null : (
+                  <th className="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-300">
+                    Validada el
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
-              {loading && facturas.length === 0 ? (
+              {loading && origen.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={10}
+                    colSpan={emptyColSpan}
                     className="px-3 py-8 text-center text-gray-500"
                   >
                     Cargando facturas…
@@ -617,11 +780,13 @@ export default function ControlFacturas() {
               ) : filas.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={10}
+                    colSpan={emptyColSpan}
                     className="px-3 py-8 text-center text-gray-500"
                   >
                     {consultado
-                      ? "No hay facturas para los filtros seleccionados."
+                      ? esPendientes
+                        ? "No hay facturas pendientes para los filtros seleccionados."
+                        : "No hay facturas validadas para los filtros seleccionados."
                       : "Consulte para ver el control de facturas."}
                   </td>
                 </tr>
@@ -629,47 +794,73 @@ export default function ControlFacturas() {
                 filas.map((row, idx) => {
                   const clave = claveFila(row);
                   const marcada = seleccionadas.has(clave);
+                  const validada = row as ControlFacturaValidada;
                   return (
-                  <tr
-                    key={`${clave}-${idx}`}
-                    className="hover:bg-gray-50 dark:hover:bg-gray-900/30"
-                  >
-                    <td className="whitespace-nowrap px-3 py-2 text-center">
-                      <input
-                        type="checkbox"
-                        checked={marcada}
-                        onChange={() => toggleFila(row)}
-                        disabled={guardando}
-                        className="h-4 w-4 rounded border-gray-300"
-                        aria-label={`Validar folio ${row.docNum}`}
-                      />
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-2">
-                      {row.sociedad || "—"}
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
-                      {row.docNum || "—"}
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-2">
-                      {formatFechaCorta(row.docDate)}
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-2">
-                      {row.cardCode || "—"}
-                    </td>
-                    <td className="px-3 py-2">{row.cardName || "—"}</td>
-                    <td className="whitespace-nowrap px-3 py-2">
-                      {row.ruta || "—"}
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-2">
-                      {row.slpName || "—"}
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-2">
-                      {row.whsCode || "—"}
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
-                      {formatCurrency(row.docTotal)}
-                    </td>
-                  </tr>
+                    <tr
+                      key={`${clave}-${idx}`}
+                      className="hover:bg-gray-50 dark:hover:bg-gray-900/30"
+                    >
+                      {esPendientes ? (
+                        <td className="whitespace-nowrap px-3 py-2 text-center">
+                          <input
+                            type="checkbox"
+                            checked={marcada}
+                            onChange={() => toggleFila(row)}
+                            disabled={guardando}
+                            className="h-4 w-4 rounded border-gray-300"
+                            aria-label={`Validar folio ${row.docNum}`}
+                          />
+                        </td>
+                      ) : (
+                        <td className="whitespace-nowrap px-3 py-2">
+                          <span className="inline-flex rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">
+                            Validada
+                          </span>
+                        </td>
+                      )}
+                      <td className="whitespace-nowrap px-3 py-2">
+                        {row.sociedad || "—"}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                        {row.docNum || "—"}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                        {row.docRelacionado
+                          ? `${row.docRelacionado} - OE`
+                          : "—"}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2">
+                        {esPendientes
+                          ? row.condicion || "—"
+                          : (row as ControlFacturaValidada).tipoDocumento ||
+                            row.condicion ||
+                            "—"}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2">
+                        {formatFechaCorta(row.docDate)}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2">
+                        {row.cardCode || "—"}
+                      </td>
+                      <td className="px-3 py-2">{row.cardName || "—"}</td>
+                      <td className="whitespace-nowrap px-3 py-2">
+                        {row.ruta || "—"}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2">
+                        {row.slpName || "—"}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2">
+                        {row.whsCode || "—"}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                        {formatCurrency(row.docTotal)}
+                      </td>
+                      {esPendientes ? null : (
+                        <td className="whitespace-nowrap px-3 py-2">
+                          {formatFechaCorta(validada.fechaCreacion)}
+                        </td>
+                      )}
+                    </tr>
                   );
                 })
               )}
@@ -677,16 +868,17 @@ export default function ControlFacturas() {
             {filas.length > 0 ? (
               <tfoot className="bg-gray-50 font-semibold dark:bg-gray-900/50">
                 <tr>
-                  <td className="px-3 py-2" colSpan={9}>
+                  <td className="px-3 py-2" colSpan={11}>
                     Totales · {formatNumber(filas.length)} factura
                     {filas.length === 1 ? "" : "s"}
-                    {seleccionadas.size > 0
+                    {esPendientes && seleccionadas.size > 0
                       ? ` · ${seleccionadas.size} por validar`
                       : ""}
                   </td>
                   <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
                     {formatCurrency(totalImporte)}
                   </td>
+                  {esPendientes ? null : <td />}
                 </tr>
               </tfoot>
             ) : null}

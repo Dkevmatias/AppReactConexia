@@ -12,9 +12,19 @@ import { PlusIcon, PencilIcon, TrashBinIcon } from "../../icons";
 import Alert from "../../components/ui/alert/Alert";
 import EmpleadoCreditosTab from "../../components/nomina/EmpleadoCreditosTab";
 import EmpleadoVacacionesTab from "../../components/nomina/EmpleadoVacacionesTab";
+import EmpleadoHorarioTab from "../../components/nomina/EmpleadoHorarioTab";
+import EmpleadoGeocercasTab from "../../components/nomina/EmpleadoGeocercasTab";
 import { validarCurp, validarNss, validarRfc } from "../../utils/validacionFiscal";
 
-type EmpleadoFormTab = "personales" | "laboral" | "sat" | "pago" | "creditos" | "vacaciones";
+type EmpleadoFormTab =
+  | "personales"
+  | "laboral"
+  | "sat"
+  | "pago"
+  | "creditos"
+  | "vacaciones"
+  | "horario"
+  | "geocercas";
 
 const FORM_TABS: { id: EmpleadoFormTab; label: string }[] = [
   { id: "personales", label: "Personales" },
@@ -23,7 +33,11 @@ const FORM_TABS: { id: EmpleadoFormTab; label: string }[] = [
   { id: "pago", label: "Pago" },
   { id: "creditos", label: "Créditos" },
   { id: "vacaciones", label: "Vacaciones" },
+  { id: "horario", label: "Horario" },
+  { id: "geocercas", label: "Geocercas" },
 ];
+
+const EXTRA_TABS: EmpleadoFormTab[] = ["creditos", "vacaciones", "horario", "geocercas"];
 
 const TAB_ERROR_FIELDS: Record<EmpleadoFormTab, string[]> = {
   personales: ["nombre", "primerApellido", "rfc", "curp", "nss"],
@@ -32,6 +46,8 @@ const TAB_ERROR_FIELDS: Record<EmpleadoFormTab, string[]> = {
   pago: ["sueldoBase"],
   creditos: [],
   vacaciones: [],
+  horario: [],
+  geocercas: [],
 };
 
 function firstTabWithErrors(errs: Record<string, string>): EmpleadoFormTab {
@@ -605,7 +621,7 @@ export default function Empleados() {
         <form id="empleado-form" onSubmit={handleSubmit} className="flex flex-col">
           <div
             className={
-              formTab === "creditos" || formTab === "vacaciones"
+              EXTRA_TABS.includes(formTab)
                 ? "hidden"
                 : "min-h-[280px] px-5 py-5 sm:px-6"
             }
@@ -948,7 +964,7 @@ export default function Empleados() {
           </div>
         </form>
 
-        {(formTab === "creditos" || formTab === "vacaciones") && (
+        {EXTRA_TABS.includes(formTab) && (
           <div className="min-h-[280px] px-5 py-5 sm:px-6">
             {formTab === "creditos" && (
               <EmpleadoCreditosTab
@@ -960,6 +976,18 @@ export default function Empleados() {
               <EmpleadoVacacionesTab
                 idEmpleado={editingEmpleado?.idEmpleado ?? null}
                 sueldoBase={formData.sueldoBase || 0}
+              />
+            )}
+            {formTab === "horario" && (
+              <EmpleadoHorarioTab
+                idEmpresa={formData.idEmpresa || editingEmpleado?.idEmpresa || 0}
+                idEmpleado={editingEmpleado?.idEmpleado ?? null}
+              />
+            )}
+            {formTab === "geocercas" && (
+              <EmpleadoGeocercasTab
+                idEmpresa={formData.idEmpresa || editingEmpleado?.idEmpresa || 0}
+                idEmpleado={editingEmpleado?.idEmpleado ?? null}
               />
             )}
           </div>

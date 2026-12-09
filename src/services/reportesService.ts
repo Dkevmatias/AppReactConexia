@@ -164,9 +164,7 @@ export interface TransferStatusItem {
   status: string;
 }
 
-export type TipoDocumentoEfectividad =
-  | "Orden de Venta"
-  | "Factura de Reserva";
+export type TipoDocumentoEfectividad = "Orden de Venta" | "Factura de Reserva";
 
 export type SociedadEfectividad = "CODIALUB" | "CODIAL";
 
@@ -312,6 +310,8 @@ export interface ControlFacturaItem {
   slpName: string;
   docTotal: number;
   whsCode: string;
+  condicion: string;
+  docRelacionado: string;
 }
 
 export interface ControlFacturasResult {
@@ -327,7 +327,15 @@ export interface ControlFacturasParams {
   sociedad?: SociedadEfectividad | "" | null;
 }
 
-/** Body de POST /api/ControFacturas */
+/** Fila de GET /api/ControlFacturas (SQL CRM) */
+export interface ControlFacturaValidada extends ControlFacturaItem {
+  idControl: number;
+  tipoDocumento: string;
+  fechaCreacion: string;
+  validar: boolean;
+}
+
+/** Body de POST /api/ControlFacturas (lote) */
 export interface ControlFacturaGuardar {
   docNum: number;
   docDate: string;
@@ -338,6 +346,9 @@ export interface ControlFacturaGuardar {
   slpName: string;
   docTotal: number;
   almacen: string;
+  tipoDocumento: string;
+  docRelacionado: string;
+  idUsuarioCreacion: number;
   validar: boolean;
 }
 
@@ -447,10 +458,14 @@ function pickString(
   o: Record<string, unknown>,
   ...keys: string[]
 ): string | undefined {
+  const byLower = new Map(
+    Object.keys(o).map((k) => [k.toLowerCase(), o[k]] as const),
+  );
   for (const key of keys) {
-    const v = o[key];
+    const v = o[key] ?? byLower.get(key.toLowerCase());
     if (typeof v === "string" && v.trim()) return v.trim();
-    if (typeof v === "number" && !Number.isNaN(v)) return String(v);
+    if (typeof v === "number" && Number.isFinite(v)) return String(v);
+    if (typeof v === "bigint") return String(v);
   }
   return undefined;
 }
@@ -463,14 +478,8 @@ function normalizeVendedor(raw: unknown): Vendedor {
   const username =
     pickString(o, "username", "Username", "userName", "UserName") ?? "";
   const slpName =
-    pickString(
-      o,
-      "slpName",
-      "SlpName",
-      "slPName",
-      "slpCode",
-      "SlpCode",
-    ) ?? username;
+    pickString(o, "slpName", "SlpName", "slPName", "slpCode", "SlpCode") ??
+    username;
 
   return {
     idUsuario: pickNumber(o, "idUsuario", "IdUsuario") ?? 0,
@@ -555,8 +564,13 @@ function normalizeVendedorPrizma(raw: unknown): Vendedores {
         "SalesPersonCode1",
       ) ?? 0,
     salesPersonCode2:
-      pickNumber(o, "salesPersonCode2", "SalesPersonCode2", "slpCode2", "SlpCode2") ??
-      0,
+      pickNumber(
+        o,
+        "salesPersonCode2",
+        "SalesPersonCode2",
+        "slpCode2",
+        "SlpCode2",
+      ) ?? 0,
     idUsuarioPrizma: pickNumber(o, "idUsuarioPrizma", "IdUsuarioPrizma") ?? 0,
     idUsuarioPrizma2:
       pickNumber(o, "idUsuarioPrizma2", "IdUsuarioPrizma2") ?? 0,
@@ -592,7 +606,8 @@ function normalizeTendenciaSerieMensual(
     anio,
     mes,
     lineTotal: pickNumber(o, "lineTotal", "LineTotal") ?? 0,
-    quantity: pickNumber(o, "quantity", "Quantity", "cantidad", "Cantidad") ?? 0,
+    quantity:
+      pickNumber(o, "quantity", "Quantity", "cantidad", "Cantidad") ?? 0,
     documentos: pickNumber(o, "documentos", "Documentos") ?? 0,
   };
 }
@@ -603,8 +618,7 @@ function normalizeTendenciaCompraCliente(
   const o = unwrapObjectPayload(raw);
   if (!o) return null;
   const cardCode = pickString(o, "cardCode", "CardCode") ?? "";
-  const serieRaw =
-    o.serieMensual ?? o.SerieMensual ?? o.serie ?? o.Serie ?? [];
+  const serieRaw = o.serieMensual ?? o.SerieMensual ?? o.serie ?? o.Serie ?? [];
   const serieMensual = (Array.isArray(serieRaw) ? serieRaw : [])
     .map(normalizeTendenciaSerieMensual)
     .filter((r): r is TendenciaCompraSerieMensual => r !== null);
@@ -788,11 +802,14 @@ function normalizeEfectividadGrupo(
     string,
     unknown
   >;
-  const tipoDocumento =
-    pickString(o, "tipoDocumento", "TipoDocumento") ?? "";
+  const tipoDocumento = pickString(o, "tipoDocumento", "TipoDocumento") ?? "";
   const totalDocumentos =
     pickNumber(o, "totalDocumentos", "TotalDocumentos") ?? 0;
-  if (!tipoDocumento && totalDocumentos <= 0 && !pickString(o, "whsCode", "WhsCode")) {
+  if (
+    !tipoDocumento &&
+    totalDocumentos <= 0 &&
+    !pickString(o, "whsCode", "WhsCode")
+  ) {
     return null;
   }
   return {
@@ -819,16 +836,14 @@ function normalizeEfectividadDetalle(
     unknown
   >;
   const folioOrigen = pickNumber(o, "folioOrigen", "FolioOrigen") ?? 0;
-  const docEntryOrigen =
-    pickNumber(o, "docEntryOrigen", "DocEntryOrigen") ?? 0;
+  const docEntryOrigen = pickNumber(o, "docEntryOrigen", "DocEntryOrigen") ?? 0;
   if (folioOrigen <= 0 && docEntryOrigen <= 0) return null;
   return {
     sociedad: pickString(o, "sociedad", "Sociedad") ?? "",
     tipoDocumento: pickString(o, "tipoDocumento", "TipoDocumento") ?? "",
     docEntryOrigen,
     folioOrigen,
-    fechaDocumento:
-      pickString(o, "fechaDocumento", "FechaDocumento") ?? null,
+    fechaDocumento: pickString(o, "fechaDocumento", "FechaDocumento") ?? null,
     fechaCompromiso:
       pickString(o, "fechaCompromiso", "FechaCompromiso") ?? null,
     fechaPrimeraEntrega:
@@ -911,16 +926,13 @@ function normalizeClienteChurn(raw: unknown): ClienteChurn | null {
     uDiaVisita:
       pickString(o, "uDiaVisita", "UDiaVisita", "u_DiaVisita", "U_DiaVisita") ??
       null,
-    diasSinComprar:
-      pickNumber(o, "diasSinComprar", "DiasSinComprar") ?? 0,
-    comprasAnuales:
-      pickNumber(o, "comprasAnuales", "ComprasAnuales") ?? 0,
+    diasSinComprar: pickNumber(o, "diasSinComprar", "DiasSinComprar") ?? 0,
+    comprasAnuales: pickNumber(o, "comprasAnuales", "ComprasAnuales") ?? 0,
     ventaAnual: pickNumber(o, "ventaAnual", "VentaAnual") ?? 0,
     rScore: pickNumber(o, "rScore", "RScore", "r_Score", "R_Score") ?? 0,
     fScore: pickNumber(o, "fScore", "FScore", "f_Score", "F_Score") ?? 0,
     mScore: pickNumber(o, "mScore", "MScore", "m_Score", "M_Score") ?? 0,
-    rfmCell:
-      pickString(o, "rfmCell", "RfmCell", "rfm_Cell", "RFM_Cell") ?? "",
+    rfmCell: pickString(o, "rfmCell", "RfmCell", "rfm_Cell", "RFM_Cell") ?? "",
     categoriaSegmento:
       pickString(o, "categoriaSegmento", "CategoriaSegmento") ?? "",
   };
@@ -944,8 +956,7 @@ function normalizeCancelacionGrupo(
     string,
     unknown
   >;
-  const tipoDocumento =
-    pickString(o, "tipoDocumento", "TipoDocumento") ?? "";
+  const tipoDocumento = pickString(o, "tipoDocumento", "TipoDocumento") ?? "";
   const totalDocumentos =
     pickNumber(o, "totalDocumentos", "TotalDocumentos") ?? 0;
   if (!tipoDocumento && totalDocumentos <= 0) return null;
@@ -955,11 +966,9 @@ function normalizeCancelacionGrupo(
     totalDocumentos,
     canceladosDirectos:
       pickNumber(o, "canceladosDirectos", "CanceladosDirectos") ?? 0,
-    canceladosPorNc:
-      pickNumber(o, "canceladosPorNc", "CanceladosPorNc") ?? 0,
+    canceladosPorNc: pickNumber(o, "canceladosPorNc", "CanceladosPorNc") ?? 0,
     cancelados: pickNumber(o, "cancelados", "Cancelados") ?? 0,
-    pctCancelacion:
-      pickNumber(o, "pctCancelacion", "PctCancelacion") ?? 0,
+    pctCancelacion: pickNumber(o, "pctCancelacion", "PctCancelacion") ?? 0,
     pctCancelacionDirecta:
       pickNumber(o, "pctCancelacionDirecta", "PctCancelacionDirecta") ?? 0,
     pctCancelacionPorNc:
@@ -982,8 +991,7 @@ function normalizeCancelacionDetalle(
     tipoDocumento: pickString(o, "tipoDocumento", "TipoDocumento") ?? "",
     docEntry,
     folio,
-    fechaDocumento:
-      pickString(o, "fechaDocumento", "FechaDocumento") ?? null,
+    fechaDocumento: pickString(o, "fechaDocumento", "FechaDocumento") ?? null,
     fechaCompromiso:
       pickString(o, "fechaCompromiso", "FechaCompromiso") ?? null,
     docStatus: pickString(o, "docStatus", "DocStatus") ?? null,
@@ -1016,9 +1024,7 @@ function grupoCancelacionVacio(): CancelacionDocumentosGrupo {
   };
 }
 
-function normalizeCancelacionResult(
-  raw: unknown,
-): CancelacionDocumentosResult {
+function normalizeCancelacionResult(raw: unknown): CancelacionDocumentosResult {
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<
     string,
     unknown
@@ -1065,7 +1071,55 @@ function normalizeControlFacturaItem(raw: unknown): ControlFacturaItem | null {
     slpName: pickString(o, "slpName", "SlpName") ?? "",
     docTotal: pickNumber(o, "docTotal", "DocTotal") ?? 0,
     whsCode: pickString(o, "whsCode", "WhsCode") ?? "",
+    condicion: pickString(o, "condicion", "Condicion") ?? "",
+    docRelacionado: pickString(o, "docRelacionado", "DocRelacionado") ?? "",
   };
+}
+
+function normalizeControlFacturaValidada(
+  raw: unknown,
+): ControlFacturaValidada | null {
+  const item = normalizeControlFacturaItem(raw);
+  if (!item) return null;
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<
+    string,
+    unknown
+  >;
+  const almacen =
+    pickString(o, "almacen", "Almacen", "whsCode", "WhsCode") ?? item.whsCode;
+  const tipoDocumento =
+    pickString(o, "tipoDocumento", "TipoDocumento", "condicion", "Condicion") ??
+    item.condicion;
+  const docRelacionado =
+    pickString(o, "docRelacionado", "DocRelacionado") ?? item.docRelacionado;
+  return {
+    ...item,
+    whsCode: almacen,
+    condicion: tipoDocumento,
+    docRelacionado,
+    tipoDocumento,
+    idControl: pickNumber(o, "idControl", "IdControl") ?? 0,
+    fechaCreacion:
+      pickString(o, "fechaCreacion", "FechaCreacion") ?? item.docDate,
+    validar: o.validar === true || o.Validar === true,
+  };
+}
+
+function normalizeControlFacturasValidadas(raw: unknown): ControlFacturaValidada[] {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<
+    string,
+    unknown
+  >;
+  const listRaw =
+    (Array.isArray(raw) ? raw : null) ??
+    o.facturas ??
+    o.Facturas ??
+    o.data ??
+    o.Data ??
+    [];
+  return (Array.isArray(listRaw) ? listRaw : [])
+    .map(normalizeControlFacturaValidada)
+    .filter((r): r is ControlFacturaValidada => r != null);
 }
 
 function normalizeControlFacturasResult(raw: unknown): ControlFacturasResult {
@@ -1120,14 +1174,37 @@ function payloadErrorTendencia(data: unknown): string | null {
     o.SerieMensual != null ||
     o.ventaPeriodo != null ||
     o.VentaPeriodo != null;
-  if (ok === false || (mensaje && /error al obtener tendencia/i.test(mensaje))) {
+  if (
+    ok === false ||
+    (mensaje && /error al obtener tendencia/i.test(mensaje))
+  ) {
     return mensaje || "Error al obtener tendencia de compra del cliente.";
   }
   if (!tieneDatos && mensaje && /error/i.test(mensaje)) return mensaje;
   return null;
 }
 
+function flattenValidationErrors(data: unknown): string | null {
+  if (!data || typeof data !== "object") return null;
+  const errors = (data as { errors?: unknown }).errors;
+  if (!errors || typeof errors !== "object") return null;
+  const parts: string[] = [];
+  for (const val of Object.values(errors as Record<string, unknown>)) {
+    if (Array.isArray(val)) {
+      for (const item of val) {
+        if (typeof item === "string" && item.trim()) parts.push(item.trim());
+      }
+    } else if (typeof val === "string" && val.trim()) {
+      parts.push(val.trim());
+    }
+  }
+  return parts.length ? parts.join(" ") : null;
+}
+
 function mensajeErrorReporte(data: unknown, fallback: string): string {
+  const validation = flattenValidationErrors(data);
+  if (validation) return validation.slice(0, 400);
+
   if (typeof data === "string" && data.trim()) {
     const texto = data.trim();
     if (texto.startsWith("<")) return fallback;
@@ -1738,17 +1815,45 @@ export const getReportesService = {
   },
 
   /**
-   * POST /api/ControFacturas
+   * GET /api/ControlFacturas
+   * Facturas ya guardadas / validadas en SQL.
+   */
+  getControlFacturasValidadas: async (
+    opts: ControlFacturasParams,
+  ): Promise<ControlFacturaValidada[]> => {
+    const params = new URLSearchParams();
+    const inicio = (opts.fechaInicio ?? "").trim();
+    const fin = (opts.fechaFin ?? "").trim();
+    if (inicio) params.set("fechaInicio", inicio);
+    if (fin) params.set("fechaFin", fin);
+    const sociedad = opts.sociedad?.trim() ?? "";
+    if (sociedad) params.set("sociedad", sociedad);
+
+    const response = await api.get<unknown>(
+      `/api/ControlFacturas?${params.toString()}`,
+      { timeout: 90_000 },
+    );
+    if (response.status < 200 || response.status >= 300) {
+      throw new Error(
+        mensajeErrorReporte(
+          response.data,
+          `No se pudieron cargar las facturas validadas (HTTP ${response.status}).`,
+        ),
+      );
+    }
+    return normalizeControlFacturasValidadas(response.data);
+  },
+
+  /**
+   * POST /api/ControlFacturas
    * Guarda las facturas validadas (seleccionadas).
    */
   guardarControlFacturas: async (
     facturas: ControlFacturaGuardar[],
   ): Promise<void> => {
-    const response = await api.post<unknown>(
-      "/api/ControFacturas",
-      facturas,
-      { timeout: 90_000 },
-    );
+    const response = await api.post<unknown>("/api/ControlFacturas", facturas, {
+      timeout: 90_000,
+    });
     if (response.status < 200 || response.status >= 300) {
       throw new Error(
         mensajeErrorReporte(

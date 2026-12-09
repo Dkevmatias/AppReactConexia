@@ -56,7 +56,11 @@ export default function RelojGeocercasPanel({ idEmpresa, idSucursal, sucursalNom
 
   const load = async () => {
     const data = await relojService.getGeocercas(idEmpresa, idSucursal, false);
-    setRows(data.filter((g) => g.idSucursal === idSucursal));
+    setRows(
+      data.filter(
+        (g) => g.idSucursal === idSucursal && (g.alcance || "Sucursal") !== "Persona"
+      )
+    );
   };
 
   useEffect(() => {
@@ -152,6 +156,8 @@ export default function RelojGeocercasPanel({ idEmpresa, idSucursal, sucursalNom
       requiereRostro: form.requiereRostro,
       requiereDispositivo: form.requiereDispositivo,
       activo: form.activo,
+      alcance: "Sucursal",
+      tipoPunto: "Oficina",
     };
     setSaving(true);
     setError("");
@@ -174,7 +180,7 @@ export default function RelojGeocercasPanel({ idEmpresa, idSucursal, sucursalNom
       await relojService.saveGeocerca(
         {
           idEmpresa: row.idEmpresa,
-          idSucursal: row.idSucursal,
+          idSucursal: row.idSucursal ?? idSucursal,
           nombre: row.nombre,
           latitud: row.latitud,
           longitud: row.longitud,
@@ -183,6 +189,8 @@ export default function RelojGeocercasPanel({ idEmpresa, idSucursal, sucursalNom
           requiereRostro: row.requiereRostro,
           requiereDispositivo: row.requiereDispositivo,
           activo: !row.activo,
+          alcance: (row.alcance as RelojGeocercaSave["alcance"]) || "Sucursal",
+          tipoPunto: (row.tipoPunto as RelojGeocercaSave["tipoPunto"]) || "Oficina",
         },
         row.idGeocerca
       );

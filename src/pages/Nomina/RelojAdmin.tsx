@@ -9,6 +9,7 @@ import RelojGeocercasPanel from "../../components/nomina/RelojGeocercasPanel";
 import RelojDispositivosPanel from "../../components/nomina/RelojDispositivosPanel";
 import RelojChecadasPanel from "../../components/nomina/RelojChecadasPanel";
 import RelojAnalisisGeocercasPanel from "../../components/nomina/RelojAnalisisGeocercasPanel";
+import RelojEmpleadoConfigPanel from "../../components/nomina/RelojEmpleadoConfigPanel";
 import { empresaService, Empresa } from "../../services/empresaService";
 import {
   horaToInput,
@@ -17,7 +18,7 @@ import {
 } from "../../services/politicaRetardoService";
 import { RelojPersonal, RelojSucursal, relojService } from "../../services/relojService";
 
-type Tab = "geocercas" | "dispositivos" | "checadas" | "analisis";
+type Tab = "geocercas" | "dispositivos" | "checadas" | "analisis" | "config";
 
 function limiteRetardo(hora: string, tolerancia: number) {
   const [h, m] = horaToInput(hora).split(":").map(Number);
@@ -109,8 +110,9 @@ export default function RelojAdmin() {
         <div>
           <h1 className="text-2xl font-semibold text-gray-800 dark:text-white">Reloj de oficina</h1>
           <p className="mt-1 max-w-3xl text-gray-500 dark:text-gray-400">
-            Administra geocercas y celulares autorizados por sucursal. Las checadas de la app se validan en el
-            servidor; faltas y retardos siguen la política de asistencia y se capturan en incidencias.
+            Administra geocercas, turnos y celulares autorizados. En Configuración de empleado asignas
+            horarios y puntos de ruta por persona. Las checadas se validan en el servidor; faltas y retardos
+            siguen la política de asistencia.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -190,6 +192,7 @@ export default function RelojAdmin() {
         {(
           [
             ["geocercas", "Geocercas"],
+            ["config", "Configuración de empleado"],
             ["dispositivos", "Dispositivos y personal"],
             ["checadas", "Checadas"],
             ["analisis", "Análisis Geocercas"],
@@ -214,6 +217,9 @@ export default function RelojAdmin() {
           idSucursal={idSucursal}
           sucursalNombre={sucursal?.nombre || `Sucursal ${idSucursal}`}
         />
+      )}
+      {idEmpresa > 0 && tab === "config" && (
+        <RelojEmpleadoConfigPanel idEmpresa={idEmpresa} personal={personal} />
       )}
       {idEmpresa > 0 && tab === "dispositivos" && (
         <RelojDispositivosPanel idEmpresa={idEmpresa} idSucursal={idSucursal} />
