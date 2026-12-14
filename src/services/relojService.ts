@@ -83,6 +83,9 @@ export interface RelojPersonal {
   consentimientoAceptado: boolean;
   idDispositivoActivo?: number | null;
   idPlantillaVigente?: number | null;
+  vinculado?: boolean;
+  numeroEmpleado?: string | null;
+  nombrePersona?: string | null;
 }
 
 export interface RelojChecada {

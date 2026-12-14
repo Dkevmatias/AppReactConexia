@@ -12,6 +12,7 @@ import {
   RelojPersonal,
   relojService,
 } from "../../services/relojService";
+import { empleadoService, PersonaVinculo } from "../../services/empleadoService";
 
 function fmt(iso?: string | null) {
   if (!iso) return "—";
@@ -40,6 +41,10 @@ export default function RelojDispositivosPanel({ idEmpresa, idSucursal }: Props)
   const [alias, setAlias] = useState("");
   const [plataforma, setPlataforma] = useState<"Android" | "iOS">("Android");
   const [enrolar, setEnrolar] = useState<RelojPersonal | null>(null);
+  const [vincular, setVincular] = useState<RelojPersonal | null>(null);
+  const [personasLibres, setPersonasLibres] = useState<PersonaVinculo[]>([]);
+  const [idPersonaVincular, setIdPersonaVincular] = useState("");
+  const [vinculando, setVinculando] = useState(false);
 
   const libres = useMemo(
     () => dispositivos.filter((d) => d.estatus === "Activo" && !d.idPersona),
@@ -117,7 +122,11 @@ export default function RelojDispositivosPanel({ idEmpresa, idSucursal }: Props)
         setNotice("Dispositivo capturado. Ya puedes asignarlo a una persona.");
       } else {
         if (!persona) {
-          setError("Selecciona a la persona.");
+          setError("Selecciona un empleado.");
+          return;
+        }
+        if (!persona.idPersona) {
+          setError("El empleado no está vinculado a una persona. Usa Vincular persona primero.");
           return;
         }
         const payload = {
@@ -162,6 +171,40 @@ export default function RelojDispositivosPanel({ idEmpresa, idSucursal }: Props)
     }
   };
 
+  const abrirVincular = async (p: RelojPersonal) => {
+    if (!p.idEmpleado) return;
+    setError("");
+    setIdPersonaVincular("");
+    setVincular(p);
+    try {
+      const list = await empleadoService.getPersonas(idEmpresa, true, p.idEmpleado);
+      setPersonasLibres(list);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "No se pudieron cargar personas");
+    }
+  };
+
+  const guardarVincular = async () => {
+    if (!vincular?.idEmpleado) return;
+    setVinculando(true);
+    setError("");
+    try {
+      if (idPersonaVincular) {
+        await empleadoService.vincularPersona(vincular.idEmpleado, Number(idPersonaVincular));
+        setNotice("Empleado vinculado a la persona.");
+      } else {
+        await empleadoService.crearPersonaEmpleado(vincular.idEmpleado, idSucursal);
+        setNotice("Se creó la persona y quedó vinculada al empleado.");
+      }
+      setVincular(null);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "No se pudo vincular");
+    } finally {
+      setVinculando(false);
+    }
+  };
+
   const bajaPlantilla = async (id: number) => {
     if (!confirm("¿Dar de baja la plantilla facial? Tendrá que enrolarse de nuevo en la app.")) return;
     setError("");
@@ -189,7 +232,7 @@ export default function RelojDispositivosPanel({ idEmpresa, idSucursal }: Props)
             Capturar dispositivo
           </Button>
           <Button onClick={() => openAsignar()} disabled={personal.length === 0}>
-            Asignar a persona
+            Asignar a empleado
           </Button>
         </div>
       </div>
@@ -211,6 +254,7 @@ export default function RelojDispositivosPanel({ idEmpresa, idSucursal }: Props)
           <table className="min-w-full text-sm">
             <thead className="bg-gray-50 text-left text-gray-600 dark:bg-white/5 dark:text-gray-300">
               <tr>
+                <th className="px-4 py-3">Empleado</th>
                 <th className="px-4 py-3">Persona</th>
                 <th className="px-4 py-3">Celular</th>
                 <th className="px-4 py-3">Plantilla</th>
@@ -221,7 +265,7 @@ export default function RelojDispositivosPanel({ idEmpresa, idSucursal }: Props)
             <tbody>
               {personal.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-8 text-center text-gray-500">
+                  <td colSpan={6} className="px-4 py-8 text-center text-gray-500">
                     No hay empleados activos en esta empresa.
                   </td>
                 </tr>
@@ -232,8 +276,24 @@ export default function RelojDispositivosPanel({ idEmpresa, idSucursal }: Props)
                       <div className="font-medium text-gray-800 dark:text-white">{p.nombre}</div>
                       <div className="text-xs text-gray-500">
                         {p.email || "Sin correo"}
+                        {p.numeroEmpleado ? ` · ${p.numeroEmpleado}` : ""}
                         {!p.tieneUsuario ? " · sin usuario de app" : ""}
                       </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      {p.vinculado || p.idPersona ? (
+                        <span className="text-xs text-gray-600 dark:text-gray-300">
+                          {p.nombrePersona || `#${p.idPersona}`}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="text-xs text-blue-600 hover:underline"
+                          onClick={() => abrirVincular(p)}
+                        >
+                          Vincular persona
+                        </button>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       {p.dispositivoActivo ? (
@@ -358,7 +418,7 @@ export default function RelojDispositivosPanel({ idEmpresa, idSucursal }: Props)
         <div className="space-y-4">
           {mode === "asignar" && (
             <div>
-              <Label>Persona</Label>
+              <Label>Empleado</Label>
               <Select
                 options={personal.map((p) => ({ value: personaKeyOf(p), label: p.nombre }))}
                 value={personaKey}
@@ -435,6 +495,38 @@ export default function RelojDispositivosPanel({ idEmpresa, idSucursal }: Props)
           <Button onClick={guardar} disabled={saving}>
             {saving ? "Guardando…" : mode === "capturar" ? "Capturar" : "Asignar"}
           </Button>
+        </div>
+      </Modal>
+
+      <Modal isOpen={!!vincular} onClose={() => setVincular(null)} className="max-w-lg p-6">
+        <h3 className="mb-1 text-lg font-semibold text-gray-800 dark:text-white">Vincular persona</h3>
+        <p className="mb-4 text-sm text-gray-500">
+          {vincular?.nombre} debe quedar ligado a una persona para checar, enrolar rostro y usar la app.
+        </p>
+        <div className="space-y-4">
+          <div>
+            <Label>Persona existente</Label>
+            <Select
+              placeholder={personasLibres.length ? "Selecciona o crea una nueva" : "No hay personas libres · se creará una"}
+              options={personasLibres.map((p) => ({
+                value: String(p.idPersona),
+                label: `${p.nombre}${p.email ? ` · ${p.email}` : ""}`,
+              }))}
+              value={idPersonaVincular}
+              onChange={setIdPersonaVincular}
+            />
+          </div>
+          <p className="text-xs text-gray-500">
+            Si no eliges una, se crea una persona con los datos del empleado y se vincula de inmediato.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setVincular(null)}>
+              Cancelar
+            </Button>
+            <Button onClick={guardarVincular} disabled={vinculando}>
+              {vinculando ? "Guardando…" : idPersonaVincular ? "Vincular" : "Crear y vincular"}
+            </Button>
+          </div>
         </div>
       </Modal>
 

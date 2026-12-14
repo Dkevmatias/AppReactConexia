@@ -27,7 +27,7 @@ export interface SolicitudAusencia {
 export interface SolicitudAusenciaCreate {
   idEmpresa: number;
   idEmpleado: number;
-  tipo: "VAC" | "PERMISO";
+  tipo: "VAC" | "PERMISO" | "INCAPACIDAD";
   fechaInicio: string;
   fechaFin?: string | null;
   dias?: number | null;
@@ -52,6 +52,7 @@ export function etiquetaTipoSolicitud(tipo?: string | null) {
   const t = (tipo || "").toUpperCase();
   if (t === "VAC") return "Vacaciones";
   if (t === "PERMISO") return "Permiso sin goce";
+  if (t === "INCAP" || t === "INCAPACIDAD") return "Incapacidad";
   return tipo || "";
 }
 

@@ -52,7 +52,7 @@ export default function RelojEmpleadoConfigPanel({ idEmpresa, idSucursal, person
               placeholder="Selecciona a quién configurar"
               options={personas.map((p) => ({
                 value: personaKeyOf(p),
-                label: `${p.nombre}${p.idEmpleado ? ` · #${p.idEmpleado}` : " · sin nómina"}`,
+                label: `${p.nombre}${p.idEmpleado ? ` · #${p.idEmpleado}` : ""}${p.vinculado || p.idPersona ? "" : " · sin persona"}`,
               }))}
               value={personaKey}
               onChange={setPersonaKey}
@@ -67,7 +67,7 @@ export default function RelojEmpleadoConfigPanel({ idEmpresa, idSucursal, person
               </p>
             ) : (
               <p className="text-sm text-gray-500">
-                Elige a la persona para asignarle turno, horario y geocercas de ruta.
+                Elige al empleado para asignarle turno, horario y geocercas de ruta.
               </p>
             )}
           </div>

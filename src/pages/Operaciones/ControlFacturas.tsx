@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Download, RefreshCw, Save, Search } from "lucide-react";
 import PageMeta from "../../components/common/PageMeta";
 import TablaScroll from "../../components/reportes/TablaScroll";
@@ -15,6 +15,15 @@ import {
   type SociedadEfectividad,
 } from "../../services/reportesService";
 import { formatCurrency, formatNumber } from "../../utils/format";
+import {
+  configSucursalPorId,
+  sameCode,
+} from "../../utils/sucursalOperativa";
+import {
+  almacenService,
+  origenesDeSucursal,
+  type Almacen,
+} from "../../services/almacenService";
 import { generarPdfRelacionFacturasCobranza } from "./generarPdfRelacionFacturasCobranza";
 
 const SOCIEDADES: SociedadEfectividad[] = ["CODIALUB", "CODIAL"];
@@ -97,7 +106,8 @@ function filtrarFacturas(
   return origen.filter((f) => {
     if (filtroRuta && f.ruta !== filtroRuta) return false;
     if (filtroVendedor && f.slpName !== filtroVendedor) return false;
-    if (filtroAlmacen && f.whsCode !== filtroAlmacen) return false;
+    if (filtroAlmacen && !sameCode(f.whsCode ?? "", filtroAlmacen))
+      return false;
     if (!q) return true;
     const hay = [
       f.docNum,
@@ -143,6 +153,8 @@ export default function ControlFacturas() {
     null,
   );
   const [contextoListo, setContextoListo] = useState(false);
+  const [almacenesCatalogo, setAlmacenesCatalogo] = useState<Almacen[]>([]);
+  const [catalogoListo, setCatalogoListo] = useState(false);
 
   const esPendientes = pestaña === "pendientes";
 
@@ -170,6 +182,48 @@ export default function ControlFacturas() {
       cancelled = true;
     };
   }, [user?.idPersona]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadAlmacenes = async () => {
+      try {
+        const lista = await almacenService.getAlmacenes(true);
+        if (!cancelled) setAlmacenesCatalogo(lista);
+      } catch (err) {
+        console.error(err);
+        if (!cancelled) setAlmacenesCatalogo([]);
+      } finally {
+        if (!cancelled) setCatalogoListo(true);
+      }
+    };
+    void loadAlmacenes();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const cfgSucursal = useMemo(
+    () => configSucursalPorId(contexto?.idSucursal),
+    [contexto?.idSucursal],
+  );
+
+  const origenesMiSucursal = useMemo(() => {
+    const desdeApi = origenesDeSucursal(
+      almacenesCatalogo,
+      contexto?.idSucursal,
+    );
+    if (desdeApi.length > 0) return desdeApi;
+    return cfgSucursal ? [...cfgSucursal.almacenes] : [];
+  }, [almacenesCatalogo, contexto?.idSucursal, cfgSucursal]);
+
+  const facturaDeMiSucursal = useCallback(
+    (whsCode: string | null | undefined) => {
+      const whs = (whsCode ?? "").trim();
+      if (!whs || origenesMiSucursal.length === 0) return false;
+      return origenesMiSucursal.some((a) => sameCode(a, whs));
+    },
+    [origenesMiSucursal],
+  );
 
   const cargar = async () => {
     if (!fechaInicio || !fechaFin) {
@@ -223,13 +277,31 @@ export default function ControlFacturas() {
   };
 
   useEffect(() => {
-    if (!contextoListo) return;
+    if (!contextoListo || !catalogoListo) return;
     void cargar();
-    // Carga inicial cuando ya hay sociedad del contexto
+    // Carga inicial cuando ya hay sociedad y almacenes de la sucursal
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [contextoListo]);
+  }, [contextoListo, catalogoListo]);
 
-  const origen = esPendientes ? pendientes : validadas;
+  useEffect(() => {
+    if (
+      filtroAlmacen &&
+      !origenesMiSucursal.some((a) => sameCode(a, filtroAlmacen))
+    ) {
+      setFiltroAlmacen("");
+    }
+  }, [filtroAlmacen, origenesMiSucursal]);
+
+  const pendientesSucursal = useMemo(
+    () => pendientes.filter((f) => facturaDeMiSucursal(f.whsCode)),
+    [pendientes, facturaDeMiSucursal],
+  );
+  const validadasSucursal = useMemo(
+    () => validadas.filter((f) => facturaDeMiSucursal(f.whsCode)),
+    [validadas, facturaDeMiSucursal],
+  );
+
+  const origen = esPendientes ? pendientesSucursal : validadasSucursal;
 
   const rutas = useMemo(
     () => opcionesUnicas(origen.map((f) => f.ruta)),
@@ -237,10 +309,6 @@ export default function ControlFacturas() {
   );
   const vendedores = useMemo(
     () => opcionesUnicas(origen.map((f) => f.slpName)),
-    [origen],
-  );
-  const almacenes = useMemo(
-    () => opcionesUnicas(origen.map((f) => f.whsCode)),
     [origen],
   );
 
@@ -304,7 +372,7 @@ export default function ControlFacturas() {
   };
 
   const guardar = async () => {
-    const porValidar = pendientes.filter((f) =>
+    const porValidar = pendientesSucursal.filter((f) =>
       seleccionadas.has(claveFila(f)),
     );
     if (porValidar.length === 0) {
@@ -435,6 +503,14 @@ export default function ControlFacturas() {
             <p className="mt-1 text-xs text-gray-600 dark:text-gray-300">
               {contexto.empresa || sociedad}{" "}
               {contexto.sucursal ? `· ${contexto.sucursal}` : ""}
+              {origenesMiSucursal.length > 0
+                ? ` · ${origenesMiSucursal.join(", ")}`
+                : ""}
+            </p>
+          ) : null}
+          {contextoListo && catalogoListo && origenesMiSucursal.length === 0 ? (
+            <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+              No se pudo resolver tu sucursal. No hay almacenes para filtrar.
             </p>
           ) : null}
         </div>
@@ -651,8 +727,8 @@ export default function ControlFacturas() {
             onChange={(e) => setFiltroAlmacen(e.target.value)}
             className="w-full min-h-[40px] rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white"
           >
-            <option value="">Todos</option>
-            {almacenes.map((a) => (
+            <option value="">Todos de mi sucursal</option>
+            {origenesMiSucursal.map((a) => (
               <option key={a} value={a}>
                 {a}
               </option>

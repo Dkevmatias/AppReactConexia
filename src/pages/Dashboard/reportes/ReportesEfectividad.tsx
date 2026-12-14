@@ -13,10 +13,15 @@ import {
   type TipoDocumentoEfectividad,
 } from "../../../services/reportesService";
 import { formatNumber } from "../../../utils/format";
-import { empresaVisibleEnCombo } from "../../../utils/sucursalOperativa";
+import {
+  configSucursalPorId,
+  empresaVisibleEnCombo,
+  sameCode,
+} from "../../../utils/sucursalOperativa";
 import {
   almacenService,
   agruparAlmacenesPorSucursal,
+  origenesDeSucursal,
   type Almacen,
 } from "../../../services/almacenService";
 import TablaScroll from "../../../components/reportes/TablaScroll";
@@ -69,6 +74,36 @@ function etiquetaAlmacen(row: EfectividadPrimeraEntregaGrupo): string {
   return name || code || "—";
 }
 
+function acumularEfectividad(
+  grupos: EfectividadPrimeraEntregaGrupo[],
+): EfectividadPrimeraEntregaGrupo {
+  const acc: EfectividadPrimeraEntregaGrupo = {
+    sociedad: grupos[0]?.sociedad ?? "",
+    tipoDocumento: "Todos",
+    whsCode: "",
+    whsName: null,
+    totalDocumentos: 0,
+    completasALaPrimera: 0,
+    otif: 0,
+    conDesviacion: 0,
+    pctCompletaALaPrimera: 0,
+    pctOtif: 0,
+  };
+  for (const g of grupos) {
+    acc.totalDocumentos += g.totalDocumentos;
+    acc.completasALaPrimera += g.completasALaPrimera;
+    acc.otif += g.otif;
+    acc.conDesviacion += g.conDesviacion;
+  }
+  acc.pctCompletaALaPrimera =
+    acc.totalDocumentos > 0
+      ? (acc.completasALaPrimera / acc.totalDocumentos) * 100
+      : 0;
+  acc.pctOtif =
+    acc.totalDocumentos > 0 ? (acc.otif / acc.totalDocumentos) * 100 : 0;
+  return acc;
+}
+
 function formatFechaCorta(iso: string | null | undefined): string {
   if (!iso?.trim()) return "—";
   const d = new Date(iso);
@@ -106,16 +141,20 @@ export default function ReportesEfectividad() {
   );
   const [contextoListo, setContextoListo] = useState(false);
   const [almacenesCatalogo, setAlmacenesCatalogo] = useState<Almacen[]>([]);
+  const [catalogoListo, setCatalogoListo] = useState(false);
 
   const gruposAlmacen = useMemo(() => {
     const idEmpresa = idEmpresaDesdeSociedad(sociedad);
     const visibles = almacenesCatalogo.filter((a) => {
       if (!empresaVisibleEnCombo(a.idEmpresa)) return false;
       if (idEmpresa != null && a.idEmpresa !== idEmpresa) return false;
+      if (contexto?.idSucursal && a.idSucursal !== contexto.idSucursal) {
+        return false;
+      }
       return true;
     });
     return agruparAlmacenesPorSucursal(visibles);
-  }, [almacenesCatalogo, sociedad]);
+  }, [almacenesCatalogo, sociedad, contexto?.idSucursal]);
 
   useEffect(() => {
     let cancelled = false;
@@ -151,6 +190,8 @@ export default function ReportesEfectividad() {
       } catch (err) {
         console.error(err);
         if (!cancelled) setAlmacenesCatalogo([]);
+      } finally {
+        if (!cancelled) setCatalogoListo(true);
       }
     };
     void loadAlmacenes();
@@ -197,15 +238,48 @@ export default function ReportesEfectividad() {
   };
 
   useEffect(() => {
-    if (!contextoListo) return;
+    if (!contextoListo || !catalogoListo) return;
     void cargar();
-    // Carga inicial cuando ya hay sociedad del contexto
+    // Carga inicial cuando ya hay sociedad y almacenes de la sucursal
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [contextoListo]);
+  }, [contextoListo, catalogoListo]);
 
-  const kpis = resultado?.kpis ?? [];
-  const totales = resultado?.totales;
-  const detalle = resultado?.detalle ?? [];
+  const origenesMiSucursal = useMemo(() => {
+    const desdeApi = origenesDeSucursal(
+      almacenesCatalogo,
+      contexto?.idSucursal,
+    );
+    if (desdeApi.length > 0) return desdeApi;
+    const cfg = configSucursalPorId(contexto?.idSucursal);
+    return cfg ? [...cfg.almacenes] : [];
+  }, [almacenesCatalogo, contexto?.idSucursal]);
+
+  const kpis = useMemo(() => {
+    const rows = resultado?.kpis ?? [];
+    if (almacen.trim()) {
+      return rows.filter((g) => sameCode(g.whsCode, almacen));
+    }
+    if (origenesMiSucursal.length === 0) return [];
+    return rows.filter((g) =>
+      origenesMiSucursal.some((a) => sameCode(a, g.whsCode)),
+    );
+  }, [resultado, almacen, origenesMiSucursal]);
+
+  const totales = useMemo(
+    () => (kpis.length > 0 ? acumularEfectividad(kpis) : undefined),
+    [kpis],
+  );
+
+  const detalle = useMemo(() => {
+    const rows = resultado?.detalle ?? [];
+    if (almacen.trim()) {
+      return rows.filter((d) => sameCode(d.whsCode ?? "", almacen));
+    }
+    if (origenesMiSucursal.length === 0) return [];
+    return rows.filter((d) =>
+      origenesMiSucursal.some((a) => sameCode(a, d.whsCode ?? "")),
+    );
+  }, [resultado, almacen, origenesMiSucursal]);
 
   const exportarCsv = () => {
     if (kpis.length === 0) return;
@@ -379,7 +453,7 @@ export default function ReportesEfectividad() {
             onChange={(e) => setAlmacen(e.target.value)}
             className="w-full min-h-[40px] rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white"
           >
-            <option value="">Todos</option>
+            <option value="">Todos de mi sucursal</option>
             {gruposAlmacen.map((grupo) => (
               <optgroup key={grupo.idSucursal} label={grupo.etiqueta}>
                 {grupo.almacenes.map((a) => (

@@ -82,11 +82,15 @@ export default function RelojChecadasPanel({ idEmpresa, idSucursal, personal }: 
     <div className="space-y-4">
       <p className="text-sm text-gray-500 dark:text-gray-400">
         Solo las checadas <strong>aceptadas</strong> quedan en RelojChecada. Los rechazos (fuera de zona, GPS
-        impreciso, celular no autorizado) van a intentos. Faltas y retardos se aplican en{" "}
-        <Link to="/nomina/incidencias" className="text-blue-600 underline dark:text-blue-400">
-          Incidencias
+        impreciso, celular no autorizado) van a intentos. Vacaciones, permisos e incapacidades se ven en{" "}
+        <Link to="/nomina/reporte-asistencia" className="text-blue-600 underline dark:text-blue-400">
+          Reporte asistencia
         </Link>{" "}
-        con la misma política de asistencia de la empresa.
+        a partir de{" "}
+        <Link to="/nomina/solicitudes" className="text-blue-600 underline dark:text-blue-400">
+          Solicitudes
+        </Link>
+        .
       </p>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-4">

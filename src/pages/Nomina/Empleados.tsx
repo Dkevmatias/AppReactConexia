@@ -5,7 +5,7 @@ import Button from "../../components/ui/button/Button";
 import Label from "../../components/form/Label";
 import Input from "../../components/form/input/InputField";
 import Select from "../../components/form/Select";
-import { empleadoService, Empleado, EmpleadoCreate, Departamento, Puesto } from "../../services/empleadoService";
+import { empleadoService, Empleado, EmpleadoCreate, Departamento, Puesto, PersonaVinculo } from "../../services/empleadoService";
 import { empresaService, Empresa } from "../../services/empresaService";
 import { satCatalogoService, CatalogoSatItem } from "../../services/nominaSatCatalogoService";
 import { PlusIcon, PencilIcon, TrashBinIcon } from "../../icons";
@@ -82,6 +82,7 @@ export default function Empleados() {
     null
   );
   const [colegas, setColegas] = useState<Empleado[]>([]);
+  const [personas, setPersonas] = useState<PersonaVinculo[]>([]);
 
   const [formData, setFormData] = useState<EmpleadoCreate>({
     idEmpresa: 0,
@@ -113,6 +114,7 @@ export default function Empleados() {
     sbc: 0,
     fechaIngreso: new Date().toISOString().split("T")[0],
     idJefe: null,
+    idPersona: null,
   });
 
   useEffect(() => {
@@ -125,6 +127,17 @@ export default function Empleados() {
     const t = window.setTimeout(() => setNotice(null), 6000);
     return () => window.clearTimeout(t);
   }, [notice]);
+
+  useEffect(() => {
+    if (!isModalOpen || !formData.idEmpresa) {
+      setPersonas([]);
+      return;
+    }
+    empleadoService
+      .getPersonas(formData.idEmpresa, true, editingEmpleado?.idEmpleado)
+      .then(setPersonas)
+      .catch(() => setPersonas([]));
+  }, [isModalOpen, formData.idEmpresa, editingEmpleado?.idEmpleado]);
 
   const loadSatCatalogos = async () => {
     try {
@@ -272,6 +285,7 @@ export default function Empleados() {
         sbc: empleado.sbc || 0,
         fechaIngreso: empleado.fechaIngreso.split("T")[0],
         idJefe: empleado.idJefe ?? null,
+        idPersona: empleado.idPersona ?? null,
       });
       loadDepartamentos(empleado.idEmpresa).then(() => {
         setTimeout(() => {
@@ -320,6 +334,7 @@ export default function Empleados() {
         sbc: 0,
         fechaIngreso: new Date().toISOString().split("T")[0],
         idJefe: null,
+        idPersona: null,
       });
       if (defaultEmpresa) {
         loadDepartamentos(defaultEmpresa);
@@ -488,6 +503,9 @@ export default function Empleados() {
                   Puesto
                 </th>
                 <th className="px-6 py-4 text-sm font-medium text-gray-500 dark:text-gray-400">
+                  Persona
+                </th>
+                <th className="px-6 py-4 text-sm font-medium text-gray-500 dark:text-gray-400">
                   RFC
                 </th>
                 <th className="px-6 py-4 text-sm font-medium text-gray-500 dark:text-gray-400">
@@ -501,7 +519,7 @@ export default function Empleados() {
             <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
               {empleados.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-6 py-8 text-center text-gray-500">
+                  <td colSpan={8} className="px-6 py-8 text-center text-gray-500">
                     No hay empleados registrados
                   </td>
                 </tr>
@@ -524,6 +542,11 @@ export default function Empleados() {
                     </td>
                     <td className="px-6 py-4 text-gray-600 dark:text-gray-400">
                       {emp.puestoNombre}
+                    </td>
+                    <td className="px-6 py-4 text-gray-600 dark:text-gray-400">
+                      {emp.idPersona
+                        ? emp.nombrePersona || `#${emp.idPersona}`
+                        : "Sin vincular"}
                     </td>
                     <td className="px-6 py-4 text-gray-600 dark:text-gray-400">
                       {emp.rfc || "-"}
@@ -693,6 +716,24 @@ export default function Empleados() {
                     onChange={(e) => setFormData({ ...formData, correo: e.target.value })}
                     placeholder="correo@empresa.com"
                   />
+                </div>
+                <div className="sm:col-span-2">
+                  <Label>Persona del portal</Label>
+                  <Select
+                    placeholder="Sin vincular (elige una persona o déjalo vacío)"
+                    options={personas.map((p) => ({
+                      value: String(p.idPersona),
+                      label: `${p.nombre}${p.email ? ` · ${p.email}` : ""}${p.tieneUsuario ? " · con usuario" : ""}`,
+                    }))}
+                    value={formData.idPersona ? String(formData.idPersona) : ""}
+                    onChange={(val) =>
+                      setFormData({ ...formData, idPersona: val ? parseInt(val) : null })
+                    }
+                  />
+                  <p className="mt-1 text-xs text-gray-500">
+                    Al dar de alta el empleado debe ligarse a una persona para el reloj. Si aún no existe, créala en
+                    Configuraciones y luego vincúlala aquí o en Reloj.
+                  </p>
                 </div>
                 <div>
                   <Label htmlFor="rfc">RFC</Label>

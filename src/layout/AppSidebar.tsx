@@ -246,15 +246,15 @@ const navItems: NavItem[] = [
         pro: false,
       },
       {
-        name: "Incidencias RH",
-        path: "/nomina/incidencias",
-        icon: <BoxIcon className="w-4 h-4 shrink-0" />,
-        pro: false,
-      },
-      {
         name: "Reloj oficina",
         path: "/nomina/reloj",
         icon: <Clock className="w-4 h-4 shrink-0" />,
+        pro: false,
+      },
+      {
+        name: "Reporte asistencia",
+        path: "/nomina/reporte-asistencia",
+        icon: <TbReportAnalytics className="w-4 h-4 shrink-0" />,
         pro: false,
       },
       {
@@ -284,6 +284,12 @@ const navItems: NavItem[] = [
       {
         name: "GPS",
         path: "/nomina/gps",
+        icon: <BoxIcon className="w-4 h-4 shrink-0" />,
+        pro: false,
+      },
+      {
+        name: "Configuraciones",
+        path: "/nomina/configuraciones",
         icon: <BoxIcon className="w-4 h-4 shrink-0" />,
         pro: false,
       },
@@ -448,15 +454,22 @@ const AppSidebar: React.FC = () => {
             "/nomina/catalogos": "NomConexia.Catalogos",
             "/nomina/incidencias": "NomConexia.Incidencias",
             "/nomina/reloj": "NomConexia.Reloj",
+            "/nomina/reporte-asistencia": "NomConexia.Reloj",
             "/nomina/incidencias/checador": "NomConexia.Checador",
             "/nomina/solicitudes": "NomConexia.Solicitudes",
             "/nomina/percepciones": "NomConexia.Percepciones",
             "/nomina/nominas": "NomConexia.Nominas",
             "/nomina/gps": "NomConexia.GPS",
+            "/nomina/configuraciones": "NomConexia.Configuraciones",
           };
           const subItems = item.subItems.filter((sub) =>
             permisoActivoPorClaveORuta(moduloNom.permisos, {
-              claves: clavePorRuta[sub.path] ? [clavePorRuta[sub.path]] : [],
+              claves:
+                sub.path === "/nomina/configuraciones"
+                  ? ["NomConexia.Configuraciones", "NomConexia.Empleados", "NomConexia.Empresas"]
+                  : clavePorRuta[sub.path]
+                    ? [clavePorRuta[sub.path]]
+                    : [],
               ruta: sub.path,
             }),
           );

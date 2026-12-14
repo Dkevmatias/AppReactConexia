@@ -57,7 +57,7 @@ export default function Solicitudes() {
   const [form, setForm] = useState({
     idEmpresa: 0,
     idEmpleado: 0,
-    tipo: "PERMISO" as "VAC" | "PERMISO",
+    tipo: "PERMISO" as "VAC" | "PERMISO" | "INCAPACIDAD",
     fechaInicio: new Date().toISOString().split("T")[0],
     fechaFin: new Date().toISOString().split("T")[0],
     comentario: "",
@@ -236,16 +236,16 @@ export default function Solicitudes() {
         <div>
           <h1 className="text-2xl font-semibold text-gray-800 dark:text-white">Solicitudes</h1>
           <p className="mt-1 text-gray-500 dark:text-gray-400 max-w-3xl">
-            El empleado o RH registra vacaciones o permiso. El jefe autoriza. Al autorizar se genera una incidencia
-            pendiente (RH la aplica a la nómina) y, si es vacaciones, se descuenta el saldo LFT.
+            El empleado o RH registra vacaciones, permiso o incapacidad. El jefe autoriza. Esas solicitudes
+            aparecen en el reporte de asistencia del Reloj. Si es vacaciones, al autorizar se descuenta el saldo LFT.
           </p>
         </div>
         <div className="flex items-center gap-3">
           <Link
-            to="/nomina/incidencias"
+            to="/nomina/reporte-asistencia"
             className="text-sm text-blue-600 hover:underline dark:text-blue-400"
           >
-            Ir a incidencias
+            Reporte asistencia
           </Link>
           <Button onClick={openModal} disabled={empresas.length === 0}>
             <PlusIcon className="w-5 h-5 mr-2" />
@@ -319,6 +319,7 @@ export default function Solicitudes() {
               { value: "", label: "Todos los tipos" },
               { value: "VAC", label: "Vacaciones" },
               { value: "PERMISO", label: "Permiso sin goce" },
+              { value: "INCAPACIDAD", label: "Incapacidad" },
             ]}
             placeholder="Tipo"
             value={filtroTipo}
@@ -455,9 +456,20 @@ export default function Solicitudes() {
                 options={[
                   { value: "PERMISO", label: "Permiso sin goce" },
                   { value: "VAC", label: "Vacaciones" },
+                  { value: "INCAPACIDAD", label: "Incapacidad" },
                 ]}
                 value={form.tipo}
-                onChange={(val) => setForm({ ...form, tipo: val === "VAC" ? "VAC" : "PERMISO" })}
+                onChange={(val) =>
+                  setForm({
+                    ...form,
+                    tipo:
+                      val === "VAC"
+                        ? "VAC"
+                        : val === "INCAPACIDAD"
+                          ? "INCAPACIDAD"
+                          : "PERMISO",
+                  })
+                }
               />
             </div>
             <div>

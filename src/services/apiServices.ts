@@ -186,9 +186,9 @@ export function asArray<T>(data: unknown): T[] {
 
 export function apiError(data: unknown, fallback = "Ocurrió un error inesperado"): string {
   if (typeof data === "string" && data.trim()) return data;
-  const obj = data as { message?: string; title?: string; detail?: string } | null;
+  const obj = data as { message?: string; mensaje?: string; title?: string; detail?: string } | null;
   if (obj && typeof obj === "object") {
-    return obj.message || obj.detail || obj.title || fallback;
+    return obj.message || obj.mensaje || obj.detail || obj.title || fallback;
   }
   return fallback;
 }

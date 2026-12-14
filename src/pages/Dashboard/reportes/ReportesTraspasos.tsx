@@ -760,7 +760,13 @@ export default function ReportesTraspasos() {
                 </option>
               </>
             ) : null}
-            {paresPorSucursal.map((par) => (
+            {paresPorSucursal
+              .filter(
+                (par) =>
+                  !contexto?.idSucursal ||
+                  par.idSucursal === contexto.idSucursal,
+              )
+              .map((par) => (
               <optgroup key={par.idSucursal} label={`${par.etiqueta} `}>
                 {par.origen ? (
                   <option value={`origen:${par.origen}`}>

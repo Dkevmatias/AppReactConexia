@@ -52,9 +52,11 @@ const NominaIncidencias = lazy(() => import("./pages/Nomina/Incidencias"));
 const NominaSolicitudes = lazy(() => import("./pages/Nomina/Solicitudes"));
 const ReporteChecador = lazy(() => import("./pages/Nomina/ReporteChecador"));
 const RelojAdmin = lazy(() => import("./pages/Nomina/RelojAdmin"));
+const NominaReporteAsistencia = lazy(() => import("./pages/Nomina/ReporteAsistencia"));
 const NominaPercepciones = lazy(() => import("./pages/Nomina/Percepciones"));
 const NominasPage = lazy(() => import("./pages/Nominas/Nominas"));
 const NominaGps = lazy(() => import("./pages/GPS/GPSPage"));
+const NominaConfiguraciones = lazy(() => import("./pages/Nomina/Configuraciones"));
 /* /NOMCONEXIA-UNIFY */
 
 export default function App() {
@@ -238,6 +240,7 @@ export default function App() {
               element={<ReporteChecador />}
             />
             <Route path="/nomina/reloj" element={<RelojAdmin />} />
+            <Route path="/nomina/reporte-asistencia" element={<NominaReporteAsistencia />} />
             <Route path="/nomina/solicitudes" element={<NominaSolicitudes />} />
             <Route
               path="/nomina/percepciones"
@@ -245,6 +248,7 @@ export default function App() {
             />
             <Route path="/nomina/nominas" element={<NominasPage />} />
             <Route path="/nomina/gps" element={<NominaGps />} />
+            <Route path="/nomina/configuraciones" element={<NominaConfiguraciones />} />
             {/* /NOMCONEXIA-UNIFY */}
           </Route>
         </Routes>

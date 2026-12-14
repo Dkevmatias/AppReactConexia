@@ -334,9 +334,15 @@ export default function ReportesPorSurtir({
   const gruposAlmacen = useMemo(
     () =>
       agruparAlmacenesPorSucursal(
-        almacenesCatalogo.filter((a) => empresaVisibleEnCombo(a.idEmpresa)),
+        almacenesCatalogo.filter((a) => {
+          if (!empresaVisibleEnCombo(a.idEmpresa)) return false;
+          if (contexto?.idSucursal && a.idSucursal !== contexto.idSucursal) {
+            return false;
+          }
+          return true;
+        }),
       ),
-    [almacenesCatalogo],
+    [almacenesCatalogo, contexto?.idSucursal],
   );
 
   const origenesMiSucursal = useMemo(() => {

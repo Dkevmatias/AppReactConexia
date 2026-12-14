@@ -39,6 +39,8 @@ export interface Empleado {
   fechaBaja: string | null;
   idJefe?: number | null;
   jefeNombre?: string | null;
+  idPersona?: number | null;
+  nombrePersona?: string | null;
   activo: boolean;
   fechaCreacion: string;
 }
@@ -73,6 +75,7 @@ export interface EmpleadoCreate {
   sbc?: number | null;
   fechaIngreso: string;
   idJefe?: number | null;
+  idPersona?: number | null;
 }
 
 export interface EmpleadoUpdate extends EmpleadoCreate {
@@ -145,9 +148,21 @@ function payloadEmpleado<T extends EmpleadoCreate>(empleado: T): T {
         ? vacioANull((empleado as EmpleadoUpdate).fechaBaja)
         : undefined,
     idJefe: empleado.idJefe && empleado.idJefe > 0 ? empleado.idJefe : null,
+    idPersona: empleado.idPersona && empleado.idPersona > 0 ? empleado.idPersona : null,
     sdi: empleado.sdi ?? 0,
     sbc: empleado.sbc ?? 0,
   };
+}
+
+export interface PersonaVinculo {
+  idPersona: number;
+  nombre: string;
+  email?: string | null;
+  idEmpresa: number;
+  idSucursal: number;
+  tieneUsuario: boolean;
+  idEmpleadoVinculado?: number | null;
+  disponible: boolean;
 }
 
 export interface Departamento {
@@ -211,6 +226,37 @@ export const empleadoService = {
 
   activarEmpleado: async (id: number): Promise<void> => {
     await api.put(`/api/Empleados/Activar/${id}`);
+  },
+
+  getPersonas: async (
+    idEmpresa: number,
+    disponibles = false,
+    exceptEmpleadoId?: number
+  ): Promise<PersonaVinculo[]> => {
+    const res = await api.get<PersonaVinculo[]>("/api/Empleados/personas", {
+      params: { idEmpresa, disponibles, exceptEmpleadoId },
+    });
+    if (res.status >= 400) {
+      throw new Error((res.data as { message?: string })?.message || "No se pudieron cargar las personas");
+    }
+    return asArray<PersonaVinculo>(res.data);
+  },
+
+  vincularPersona: async (idEmpleado: number, idPersona: number): Promise<void> => {
+    const res = await api.post(`/api/Empleados/${idEmpleado}/vincular-persona`, { idPersona });
+    if (res.status >= 400) {
+      throw new Error((res.data as { message?: string })?.message || "No se pudo vincular la persona");
+    }
+  },
+
+  crearPersonaEmpleado: async (idEmpleado: number, idSucursal?: number): Promise<{ idPersona: number }> => {
+    const res = await api.post<{ idPersona: number }>(`/api/Empleados/${idEmpleado}/crear-persona`, {
+      idSucursal: idSucursal ?? 0,
+    });
+    if (res.status >= 400) {
+      throw new Error((res.data as { message?: string })?.message || "No se pudo crear la persona");
+    }
+    return res.data;
   },
 
   getDepartamentos: async (idEmpresa: number): Promise<Departamento[]> => {

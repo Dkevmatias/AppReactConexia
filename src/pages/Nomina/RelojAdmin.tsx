@@ -74,7 +74,7 @@ export default function RelojAdmin() {
 
   const sucursal = sucursales.find((s) => s.idSucursal === idSucursal);
   const personalSucursal = useMemo(
-    () => personal.filter((p) => p.idSucursal === idSucursal),
+    () => personal.filter((p) => !p.idPersona || p.idSucursal === idSucursal),
     [personal, idSucursal]
   );
 
@@ -116,8 +116,11 @@ export default function RelojAdmin() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Link to="/nomina/incidencias">
-            <Button variant="outline">Incidencias</Button>
+          <Link to="/nomina/reporte-asistencia">
+            <Button variant="outline">Reporte asistencia</Button>
+          </Link>
+          <Link to="/nomina/solicitudes">
+            <Button variant="outline">Solicitudes</Button>
           </Link>
           <Link to="/nomina/incidencias/checador">
             <Button variant="outline">Importar Excel</Button>
