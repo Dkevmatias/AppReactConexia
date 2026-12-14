@@ -17,10 +17,14 @@ import {
 import { formatCurrency, formatNumber } from "../../utils/format";
 import {
   configSucursalPorId,
+  empresaVisibleEnCombo,
+  origenesTodasSucursalesFallback,
+  puedeVerTodosAlmacenes,
   sameCode,
 } from "../../utils/sucursalOperativa";
 import {
   almacenService,
+  agruparAlmacenesPorSucursal,
   origenesDeSucursal,
   type Almacen,
 } from "../../services/almacenService";
@@ -65,6 +69,18 @@ function claveFila(row: ControlFacturaItem): string {
   )
     .trim()
     .toUpperCase()}`;
+}
+
+function dedupePorClave<T extends ControlFacturaItem>(filas: T[]): T[] {
+  const vistos = new Set<string>();
+  const out: T[] = [];
+  for (const fila of filas) {
+    const clave = claveFila(fila);
+    if (vistos.has(clave)) continue;
+    vistos.add(clave);
+    out.push(fila);
+  }
+  return out;
 }
 
 function fechaIso(valor: string | null | undefined): string {
@@ -202,6 +218,8 @@ export default function ControlFacturas() {
     };
   }, []);
 
+  const veTodosAlmacenes = puedeVerTodosAlmacenes(user?.role);
+
   const cfgSucursal = useMemo(
     () => configSucursalPorId(contexto?.idSucursal),
     [contexto?.idSucursal],
@@ -216,13 +234,38 @@ export default function ControlFacturas() {
     return cfgSucursal ? [...cfgSucursal.almacenes] : [];
   }, [almacenesCatalogo, contexto?.idSucursal, cfgSucursal]);
 
+  const gruposAlmacen = useMemo(() => {
+    const visibles = almacenesCatalogo.filter((a) => {
+      if (!empresaVisibleEnCombo(a.idEmpresa)) return false;
+      if (
+        !veTodosAlmacenes &&
+        contexto?.idSucursal &&
+        a.idSucursal !== contexto.idSucursal
+      ) {
+        return false;
+      }
+      return true;
+    });
+    return agruparAlmacenesPorSucursal(visibles);
+  }, [almacenesCatalogo, contexto?.idSucursal, veTodosAlmacenes]);
+
+  const almacenesCombo = useMemo(() => {
+    const fromGrupos = gruposAlmacen.flatMap((g) =>
+      g.almacenes.map((a) => a.origen.trim()).filter(Boolean),
+    );
+    if (fromGrupos.length > 0) return fromGrupos;
+    if (veTodosAlmacenes) return origenesTodasSucursalesFallback();
+    return [...origenesMiSucursal];
+  }, [gruposAlmacen, veTodosAlmacenes, origenesMiSucursal]);
+
   const facturaDeMiSucursal = useCallback(
     (whsCode: string | null | undefined) => {
+      if (veTodosAlmacenes) return true;
       const whs = (whsCode ?? "").trim();
       if (!whs || origenesMiSucursal.length === 0) return false;
       return origenesMiSucursal.some((a) => sameCode(a, whs));
     },
-    [origenesMiSucursal],
+    [origenesMiSucursal, veTodosAlmacenes],
   );
 
   const cargar = async () => {
@@ -234,32 +277,64 @@ export default function ControlFacturas() {
       setError("La fecha inicio no puede ser mayor que la fecha fin.");
       return;
     }
+    const almacenElegido = filtroAlmacen.trim();
+    const consultarTodos = veTodosAlmacenes && !almacenElegido;
+    const almacenesConsulta = consultarTodos
+      ? []
+      : (almacenElegido ? [almacenElegido] : [...origenesMiSucursal]).filter(
+          (a) => a.length > 0,
+        );
+    if (!consultarTodos && almacenesConsulta.length === 0) {
+      setError("No se pudo resolver tu sucursal. No hay almacenes para filtrar.");
+      setPendientes([]);
+      setValidadas([]);
+      setConsultado(true);
+      return;
+    }
     setLoading(true);
     setError(null);
     setExito(null);
-    const filtros: {
-      fechaInicio: string;
-      fechaFin: string;
-      sociedad: SociedadEfectividad | "" | null;
-    } = {
+    const filtrosBase = {
       fechaInicio,
       fechaFin,
       sociedad: sociedad || null,
     };
     try {
-      const [sap, guardadas] = await Promise.all([
-        getReportesService.getControlFacturas(filtros),
-        getReportesService.getControlFacturasValidadas(filtros),
-      ]);
+      const consultar = (almacen?: string) => ({
+        ...filtrosBase,
+        ...(almacen ? { almacen } : {}),
+      });
+      const [sapList, guardadasList] = consultarTodos
+        ? await Promise.all([
+            getReportesService.getControlFacturas(consultar()).then((s) => [s]),
+            getReportesService
+              .getControlFacturasValidadas(consultar())
+              .then((g) => [g]),
+          ])
+        : await Promise.all([
+            Promise.all(
+              almacenesConsulta.map((almacen) =>
+                getReportesService.getControlFacturas(consultar(almacen)),
+              ),
+            ),
+            Promise.all(
+              almacenesConsulta.map((almacen) =>
+                getReportesService.getControlFacturasValidadas(
+                  consultar(almacen),
+                ),
+              ),
+            ),
+          ]);
+      const sapFacturas = sapList.flatMap((s) => s.facturas);
+      const guardadas = dedupePorClave(guardadasList.flat());
       const clavesValidadas = new Set(guardadas.map(claveFila));
       setPendientes(
-        sap.facturas.filter((f) => !clavesValidadas.has(claveFila(f))),
+        sapFacturas.filter((f) => !clavesValidadas.has(claveFila(f))),
       );
       setValidadas(guardadas);
       setSeleccionadas(new Set());
       setFiltroRuta("");
       setFiltroVendedor("");
-      setFiltroAlmacen("");
       setConsultado(true);
     } catch (err) {
       console.error(err);
@@ -278,19 +353,20 @@ export default function ControlFacturas() {
 
   useEffect(() => {
     if (!contextoListo || !catalogoListo) return;
+    if (!veTodosAlmacenes && origenesMiSucursal.length === 0) return;
     void cargar();
     // Carga inicial cuando ya hay sociedad y almacenes de la sucursal
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [contextoListo, catalogoListo]);
+  }, [contextoListo, catalogoListo, origenesMiSucursal.length, veTodosAlmacenes]);
 
   useEffect(() => {
     if (
       filtroAlmacen &&
-      !origenesMiSucursal.some((a) => sameCode(a, filtroAlmacen))
+      !almacenesCombo.some((a) => sameCode(a, filtroAlmacen))
     ) {
       setFiltroAlmacen("");
     }
-  }, [filtroAlmacen, origenesMiSucursal]);
+  }, [filtroAlmacen, almacenesCombo]);
 
   const pendientesSucursal = useMemo(
     () => pendientes.filter((f) => facturaDeMiSucursal(f.whsCode)),
@@ -503,12 +579,17 @@ export default function ControlFacturas() {
             <p className="mt-1 text-xs text-gray-600 dark:text-gray-300">
               {contexto.empresa || sociedad}{" "}
               {contexto.sucursal ? `· ${contexto.sucursal}` : ""}
-              {origenesMiSucursal.length > 0
-                ? ` · ${origenesMiSucursal.join(", ")}`
-                : ""}
+              {veTodosAlmacenes
+                ? " · todos los almacenes"
+                : origenesMiSucursal.length > 0
+                  ? ` · ${origenesMiSucursal.join(", ")}`
+                  : ""}
             </p>
           ) : null}
-          {contextoListo && catalogoListo && origenesMiSucursal.length === 0 ? (
+          {contextoListo &&
+          catalogoListo &&
+          !veTodosAlmacenes &&
+          origenesMiSucursal.length === 0 ? (
             <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
               No se pudo resolver tu sucursal. No hay almacenes para filtrar.
             </p>
@@ -597,6 +678,40 @@ export default function ControlFacturas() {
                 {s}
               </option>
             ))}
+          </select>
+        </div>
+        <div className="w-full sm:w-48">
+          <label
+            htmlFor="control-facturas-almacen"
+            className="mb-1 block text-xs text-gray-500"
+          >
+            Almacén
+          </label>
+          <select
+            id="control-facturas-almacen"
+            value={filtroAlmacen}
+            onChange={(e) => setFiltroAlmacen(e.target.value)}
+            disabled={!veTodosAlmacenes && almacenesCombo.length === 0}
+            className="w-full min-h-[40px] rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white disabled:opacity-50"
+          >
+            <option value="">
+              {veTodosAlmacenes ? "Todos los almacenes" : "Todos de mi sucursal"}
+            </option>
+            {gruposAlmacen.length > 0
+              ? gruposAlmacen.map((grupo) => (
+                  <optgroup key={grupo.idSucursal} label={grupo.etiqueta}>
+                    {grupo.almacenes.map((a) => (
+                      <option key={a.idAlmacen || a.origen} value={a.origen}>
+                        {a.origen}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))
+              : almacenesCombo.map((a) => (
+                  <option key={a} value={a}>
+                    {a}
+                  </option>
+                ))}
           </select>
         </div>
         <button
@@ -710,27 +825,6 @@ export default function ControlFacturas() {
             {vendedores.map((v) => (
               <option key={v} value={v}>
                 {v}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="w-full sm:w-44">
-          <label
-            htmlFor="control-facturas-almacen"
-            className="mb-1 block text-xs text-gray-500"
-          >
-            Almacén
-          </label>
-          <select
-            id="control-facturas-almacen"
-            value={filtroAlmacen}
-            onChange={(e) => setFiltroAlmacen(e.target.value)}
-            className="w-full min-h-[40px] rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white"
-          >
-            <option value="">Todos de mi sucursal</option>
-            {origenesMiSucursal.map((a) => (
-              <option key={a} value={a}>
-                {a}
               </option>
             ))}
           </select>

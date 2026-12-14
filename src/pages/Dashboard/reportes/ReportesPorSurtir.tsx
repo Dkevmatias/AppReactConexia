@@ -29,6 +29,8 @@ import {
   configSucursalPorId,
   etiquetaSucursalAlmacen,
   empresaVisibleEnCombo,
+  origenesTodasSucursalesFallback,
+  puedeVerTodosAlmacenes,
 } from "../../../utils/sucursalOperativa";
 import {
   almacenService,
@@ -288,6 +290,7 @@ export default function ReportesPorSurtir({
   restringirAVendedor = false,
 }: ReportesPorSurtirProps) {
   const { user } = useAuth();
+  const veTodosAlmacenes = puedeVerTodosAlmacenes(user?.role);
   const vendedorSesion = useVendedorSesion();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -336,13 +339,17 @@ export default function ReportesPorSurtir({
       agruparAlmacenesPorSucursal(
         almacenesCatalogo.filter((a) => {
           if (!empresaVisibleEnCombo(a.idEmpresa)) return false;
-          if (contexto?.idSucursal && a.idSucursal !== contexto.idSucursal) {
+          if (
+            !veTodosAlmacenes &&
+            contexto?.idSucursal &&
+            a.idSucursal !== contexto.idSucursal
+          ) {
             return false;
           }
           return true;
         }),
       ),
-    [almacenesCatalogo, contexto?.idSucursal],
+    [almacenesCatalogo, contexto?.idSucursal, veTodosAlmacenes],
   );
 
   const origenesMiSucursal = useMemo(() => {
@@ -372,8 +379,15 @@ export default function ReportesPorSurtir({
   /** Códigos `origen` que van en `?sucursal=` (la vista pagina por almacén SAP). */
   const almacenesConsulta = useMemo(() => {
     if (filtroAlmacen.trim()) return [filtroAlmacen.trim()];
+    if (veTodosAlmacenes) {
+      const fromGrupos = gruposAlmacen.flatMap((g) =>
+        g.almacenes.map((a) => a.origen.trim()).filter(Boolean),
+      );
+      if (fromGrupos.length > 0) return fromGrupos;
+      return origenesTodasSucursalesFallback();
+    }
     return [...origenesMiSucursal];
-  }, [filtroAlmacen, origenesMiSucursal]);
+  }, [filtroAlmacen, origenesMiSucursal, veTodosAlmacenes, gruposAlmacen]);
 
   useEffect(() => {
     let cancelled = false;
@@ -682,12 +696,18 @@ export default function ReportesPorSurtir({
           </p>
           {almacenesConsulta.length > 0 ? (
             <p className="mt-1 text-xs text-gray-600 dark:text-gray-300">
-              {etiquetaMiSucursal || "Sucursal"} · consultando{" "}
-              <span className="font-medium text-gray-900 dark:text-white">
-                {almacenesConsulta.join(", ")}
-              </span>
+              {veTodosAlmacenes && !filtroAlmacen.trim() ? (
+                "Consultando todos los almacenes"
+              ) : (
+                <>
+                  {etiquetaMiSucursal || "Sucursal"} · consultando{" "}
+                  <span className="font-medium text-gray-900 dark:text-white">
+                    {almacenesConsulta.join(", ")}
+                  </span>
+                </>
+              )}
             </p>
-          ) : contextoListo && catalogoListo ? (
+          ) : contextoListo && catalogoListo && !veTodosAlmacenes ? (
             <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
               No se pudo resolver tu idSucursal. No hay partidas para filtrar.
             </p>
@@ -793,7 +813,11 @@ export default function ReportesPorSurtir({
             onChange={(e) => setFiltroAlmacen(e.target.value)}
             className="w-full min-h-[40px] rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white"
           >
-            <option value="">Todos de mi sucursal</option>
+            <option value="">
+              {veTodosAlmacenes
+                ? "Todos los almacenes"
+                : "Todos de mi sucursal"}
+            </option>
             {gruposAlmacen.length > 0
               ? gruposAlmacen.map((grupo) => (
                   <optgroup key={grupo.idSucursal} label={`${grupo.etiqueta} `}>

@@ -16,6 +16,19 @@ export const SUCURSAL_POR_ID: Record<number, SucursalOperativaConfig> = {
   5: { nombre: "COMITAN", almacenes: ["AM5CO01"] },
 };
 
+/** idRol Administración (1) y Gerencia (13): ven todos los almacenes. */
+export const ROLES_TODOS_ALMACENES: readonly number[] = [1, 13];
+
+export function puedeVerTodosAlmacenes(
+  idRol: number | null | undefined,
+): boolean {
+  return idRol != null && ROLES_TODOS_ALMACENES.includes(idRol);
+}
+
+export function origenesTodasSucursalesFallback(): string[] {
+  return Object.values(SUCURSAL_POR_ID).flatMap((s) => [...s.almacenes]);
+}
+
 /** Empresas que se listan en combos (Codialub=1, Codial=2). */
 export const IDS_EMPRESAS_COMBO = [1, 2] as const;
 

@@ -325,6 +325,9 @@ export interface ControlFacturasParams {
   fechaInicio: string;
   fechaFin: string;
   sociedad?: SociedadEfectividad | "" | null;
+  /** WhsCode enviado como query `almacen` (vacío = no filtrar en API). */
+  almacen?: string | "" | null;
+  whsCode?: string | "" | null;
 }
 
 /** Fila de GET /api/ControlFacturas (SQL CRM) */
@@ -1105,7 +1108,9 @@ function normalizeControlFacturaValidada(
   };
 }
 
-function normalizeControlFacturasValidadas(raw: unknown): ControlFacturaValidada[] {
+function normalizeControlFacturasValidadas(
+  raw: unknown,
+): ControlFacturaValidada[] {
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<
     string,
     unknown
@@ -1798,6 +1803,8 @@ export const getReportesService = {
     if (fin) params.set("fechaFin", fin);
     const sociedad = opts.sociedad?.trim() ?? "";
     if (sociedad) params.set("sociedad", sociedad);
+    const almacen = (opts.almacen ?? opts.whsCode ?? "").trim();
+    if (almacen) params.set("almacen", almacen);
 
     const response = await api.get<unknown>(
       `/api/Reportes/ControlFacturas?${params.toString()}`,
@@ -1828,6 +1835,8 @@ export const getReportesService = {
     if (fin) params.set("fechaFin", fin);
     const sociedad = opts.sociedad?.trim() ?? "";
     if (sociedad) params.set("sociedad", sociedad);
+    const almacen = (opts.almacen ?? opts.whsCode ?? "").trim();
+    if (almacen) params.set("almacen", almacen);
 
     const response = await api.get<unknown>(
       `/api/ControlFacturas?${params.toString()}`,

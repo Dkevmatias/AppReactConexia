@@ -20,6 +20,7 @@ import TablaScroll from "../../../components/reportes/TablaScroll";
 import {
   SUCURSAL_POR_ID,
   empresaVisibleEnCombo,
+  puedeVerTodosAlmacenes,
 } from "../../../utils/sucursalOperativa";
 import {
   almacenService,
@@ -274,6 +275,7 @@ function agruparPorDocNum(
 
 export default function ReportesTraspasos() {
   const { user } = useAuth();
+  const veTodosAlmacenes = puedeVerTodosAlmacenes(user?.role);
   const defaults = useMemo(
     () => getReportesService.getFechasTraspasosDefault(),
     [],
@@ -323,11 +325,12 @@ export default function ReportesTraspasos() {
     return contexto?.sucursal?.trim() || deCatalogo || "";
   }, [almacenesCatalogo, contexto?.idSucursal, contexto?.sucursal]);
 
-  /** Solo traspasos de la sucursal del usuario (idSucursal → almacenes). */
+  /** Traspasos de la sucursal del usuario (admin/gerencia: todos). */
   const rowsSucursal = useMemo(() => {
+    if (veTodosAlmacenes) return rows;
     if (!misAlmacenes) return [];
     return rows.filter((r) => involucraSucursal(r, misAlmacenes));
-  }, [rows, misAlmacenes]);
+  }, [rows, misAlmacenes, veTodosAlmacenes]);
 
   useEffect(() => {
     let cancelled = false;
@@ -576,8 +579,9 @@ export default function ReportesTraspasos() {
             Traspasos
           </h2>
           <p className="text-sm text-gray-500 dark:text-gray-400">
-            Solo traspasos de tu sucursal (mes pasado a la fecha). Agrupado por
-            DocNum.
+            {veTodosAlmacenes
+              ? "Todos los almacenes (mes pasado a la fecha). Agrupado por DocNum."
+              : "Solo traspasos de tu sucursal (mes pasado a la fecha). Agrupado por DocNum."}
           </p>
           {misAlmacenes ? (
             <p className="mt-1 text-xs text-gray-600 dark:text-gray-300">
@@ -749,7 +753,9 @@ export default function ReportesTraspasos() {
             onChange={(e) => setFiltroAlmacen(e.target.value)}
             className="w-full min-h-[40px] rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white"
           >
-            <option value="">Toda mi sucursal</option>
+            <option value="">
+              {veTodosAlmacenes ? "Todos los almacenes" : "Toda mi sucursal"}
+            </option>
             {misAlmacenes ? (
               <>
                 <option value="__rol_origen">
@@ -763,6 +769,7 @@ export default function ReportesTraspasos() {
             {paresPorSucursal
               .filter(
                 (par) =>
+                  veTodosAlmacenes ||
                   !contexto?.idSucursal ||
                   par.idSucursal === contexto.idSucursal,
               )

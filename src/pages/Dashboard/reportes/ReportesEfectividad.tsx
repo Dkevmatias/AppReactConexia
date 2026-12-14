@@ -16,6 +16,7 @@ import { formatNumber } from "../../../utils/format";
 import {
   configSucursalPorId,
   empresaVisibleEnCombo,
+  puedeVerTodosAlmacenes,
   sameCode,
 } from "../../../utils/sucursalOperativa";
 import {
@@ -117,6 +118,7 @@ function formatFechaCorta(iso: string | null | undefined): string {
 
 export default function ReportesEfectividad() {
   const { user } = useAuth();
+  const veTodosAlmacenes = puedeVerTodosAlmacenes(user?.role);
   const defaults = useMemo(
     () => getReportesService.getFechasEfectividadDefault(),
     [],
@@ -148,13 +150,17 @@ export default function ReportesEfectividad() {
     const visibles = almacenesCatalogo.filter((a) => {
       if (!empresaVisibleEnCombo(a.idEmpresa)) return false;
       if (idEmpresa != null && a.idEmpresa !== idEmpresa) return false;
-      if (contexto?.idSucursal && a.idSucursal !== contexto.idSucursal) {
+      if (
+        !veTodosAlmacenes &&
+        contexto?.idSucursal &&
+        a.idSucursal !== contexto.idSucursal
+      ) {
         return false;
       }
       return true;
     });
     return agruparAlmacenesPorSucursal(visibles);
-  }, [almacenesCatalogo, sociedad, contexto?.idSucursal]);
+  }, [almacenesCatalogo, sociedad, contexto?.idSucursal, veTodosAlmacenes]);
 
   useEffect(() => {
     let cancelled = false;
@@ -259,11 +265,12 @@ export default function ReportesEfectividad() {
     if (almacen.trim()) {
       return rows.filter((g) => sameCode(g.whsCode, almacen));
     }
+    if (veTodosAlmacenes) return rows;
     if (origenesMiSucursal.length === 0) return [];
     return rows.filter((g) =>
       origenesMiSucursal.some((a) => sameCode(a, g.whsCode)),
     );
-  }, [resultado, almacen, origenesMiSucursal]);
+  }, [resultado, almacen, origenesMiSucursal, veTodosAlmacenes]);
 
   const totales = useMemo(
     () => (kpis.length > 0 ? acumularEfectividad(kpis) : undefined),
@@ -275,11 +282,12 @@ export default function ReportesEfectividad() {
     if (almacen.trim()) {
       return rows.filter((d) => sameCode(d.whsCode ?? "", almacen));
     }
+    if (veTodosAlmacenes) return rows;
     if (origenesMiSucursal.length === 0) return [];
     return rows.filter((d) =>
       origenesMiSucursal.some((a) => sameCode(a, d.whsCode ?? "")),
     );
-  }, [resultado, almacen, origenesMiSucursal]);
+  }, [resultado, almacen, origenesMiSucursal, veTodosAlmacenes]);
 
   const exportarCsv = () => {
     if (kpis.length === 0) return;
@@ -453,7 +461,11 @@ export default function ReportesEfectividad() {
             onChange={(e) => setAlmacen(e.target.value)}
             className="w-full min-h-[40px] rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white"
           >
-            <option value="">Todos de mi sucursal</option>
+            <option value="">
+              {veTodosAlmacenes
+                ? "Todos los almacenes"
+                : "Todos de mi sucursal"}
+            </option>
             {gruposAlmacen.map((grupo) => (
               <optgroup key={grupo.idSucursal} label={grupo.etiqueta}>
                 {grupo.almacenes.map((a) => (
