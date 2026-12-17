@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Download, RefreshCw, Save, Search } from "lucide-react";
 import PageMeta from "../../components/common/PageMeta";
+import PaginacionTabla from "../../components/common/PaginacionTabla";
 import TablaScroll from "../../components/reportes/TablaScroll";
 import { useAuth } from "../../hooks/useAuth";
+import { useClientPagination } from "../../hooks/useClientPagination";
 import {
   getContextoOperativoPersona,
   type ContextoOperativoPersona,
@@ -399,6 +401,8 @@ export default function ControlFacturas() {
       ),
     [busqueda, filtroAlmacen, filtroRuta, filtroVendedor, origen],
   );
+  const pagination = useClientPagination(filas, 50);
+  const filasPagina = pagination.pageItems;
 
   const totalImporte = useMemo(
     () => filas.reduce((acc, f) => acc + (f.docTotal ?? 0), 0),
@@ -867,6 +871,13 @@ export default function ControlFacturas() {
       ) : null}
 
       <div className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800">
+        {!loading && filas.length > 0 ? (
+          <PaginacionTabla
+            pagination={pagination}
+            etiqueta="factura(s)"
+            posicion="arriba"
+          />
+        ) : null}
         <TablaScroll>
           <table className="min-w-full divide-y divide-gray-200 text-sm dark:divide-gray-700">
             <thead className="bg-gray-50 dark:bg-gray-900/50">
@@ -961,7 +972,7 @@ export default function ControlFacturas() {
                   </td>
                 </tr>
               ) : (
-                filas.map((row, idx) => {
+                filasPagina.map((row, idx) => {
                   const clave = claveFila(row);
                   const marcada = seleccionadas.has(clave);
                   const validada = row as ControlFacturaValidada;
@@ -1054,6 +1065,13 @@ export default function ControlFacturas() {
             ) : null}
           </table>
         </TablaScroll>
+        {!loading && filas.length > 0 ? (
+          <PaginacionTabla
+            pagination={pagination}
+            etiqueta="factura(s)"
+            posicion="abajo"
+          />
+        ) : null}
       </div>
     </div>
   );

@@ -318,6 +318,9 @@ export interface ControlFacturasResult {
   fechaInicio: string;
   fechaFin: string;
   sociedad: string | null;
+  total: number;
+  page: number;
+  pageSize: number;
   facturas: ControlFacturaItem[];
 }
 
@@ -328,6 +331,8 @@ export interface ControlFacturasParams {
   /** WhsCode enviado como query `almacen` (vacío = no filtrar en API). */
   almacen?: string | "" | null;
   whsCode?: string | "" | null;
+  page?: number | null;
+  pageSize?: number | null;
 }
 
 /** Fila de GET /api/ControlFacturas (SQL CRM) */
@@ -1141,12 +1146,37 @@ function normalizeControlFacturasResult(raw: unknown): ControlFacturasResult {
   const facturas = (Array.isArray(listRaw) ? listRaw : [])
     .map(normalizeControlFacturaItem)
     .filter((r): r is ControlFacturaItem => r != null);
+  const total = pickNumber(o, "total", "Total") ?? facturas.length;
   return {
     fechaInicio: pickString(o, "fechaInicio", "FechaInicio") ?? "",
     fechaFin: pickString(o, "fechaFin", "FechaFin") ?? "",
     sociedad: pickString(o, "sociedad", "Sociedad") ?? null,
+    total,
+    page: pickNumber(o, "page", "Page") ?? 1,
+    pageSize: pickNumber(o, "pageSize", "PageSize") ?? facturas.length,
     facturas,
   };
+}
+
+/** Tope de HanaQueryLimits.MaxPageSize en el API. */
+const CONTROL_FACTURAS_HANA_PAGE_SIZE = 500;
+const CONTROL_FACTURAS_MAX_PAGES = 40;
+
+function buildControlFacturasQuery(opts: ControlFacturasParams): URLSearchParams {
+  const params = new URLSearchParams();
+  const inicio = (opts.fechaInicio ?? "").trim();
+  const fin = (opts.fechaFin ?? "").trim();
+  if (inicio) params.set("fechaInicio", inicio);
+  if (fin) params.set("fechaFin", fin);
+  const sociedad = opts.sociedad?.trim() ?? "";
+  if (sociedad) params.set("sociedad", sociedad);
+  const almacen = (opts.almacen ?? opts.whsCode ?? "").trim();
+  if (almacen) params.set("almacen", almacen);
+  if (opts.page != null && opts.page > 0) params.set("page", String(opts.page));
+  if (opts.pageSize != null && opts.pageSize > 0) {
+    params.set("pageSize", String(opts.pageSize));
+  }
+  return params;
 }
 
 const appendFechas = (
@@ -1792,33 +1822,90 @@ export const getReportesService = {
   /**
    * GET /api/Reportes/ControlFacturas
    * Fechas en yyyy-MM-dd.
+   * El API pagina (default 100, máx. 500); aquí se recorren las páginas
+   * hasta reunir el total, salvo que se pida una página concreta.
    */
   getControlFacturas: async (
     opts: ControlFacturasParams,
   ): Promise<ControlFacturasResult> => {
-    const params = new URLSearchParams();
-    const inicio = (opts.fechaInicio ?? "").trim();
-    const fin = (opts.fechaFin ?? "").trim();
-    if (inicio) params.set("fechaInicio", inicio);
-    if (fin) params.set("fechaFin", fin);
-    const sociedad = opts.sociedad?.trim() ?? "";
-    if (sociedad) params.set("sociedad", sociedad);
-    const almacen = (opts.almacen ?? opts.whsCode ?? "").trim();
-    if (almacen) params.set("almacen", almacen);
-
-    const response = await api.get<unknown>(
-      `/api/Reportes/ControlFacturas?${params.toString()}`,
-      { timeout: 90_000 },
-    );
-    if (response.status < 200 || response.status >= 300) {
-      throw new Error(
-        mensajeErrorReporte(
-          response.data,
-          `No se pudo cargar Control de Facturas (HTTP ${response.status}).`,
-        ),
+    const fetchPage = async (
+      page: number,
+      pageSize: number,
+    ): Promise<ControlFacturasResult> => {
+      const params = buildControlFacturasQuery({ ...opts, page, pageSize });
+      const response = await api.get<unknown>(
+        `/api/Reportes/ControlFacturas?${params.toString()}`,
+        { timeout: 90_000 },
       );
+      if (response.status < 200 || response.status >= 300) {
+        throw new Error(
+          mensajeErrorReporte(
+            response.data,
+            `No se pudo cargar Control de Facturas (HTTP ${response.status}).`,
+          ),
+        );
+      }
+      return normalizeControlFacturasResult(response.data);
+    };
+
+    const pageSizePedido = opts.pageSize != null && opts.pageSize > 0
+      ? opts.pageSize
+      : CONTROL_FACTURAS_HANA_PAGE_SIZE;
+    const paginaPedido = opts.page != null && opts.page > 0 ? opts.page : null;
+
+    if (paginaPedido != null) {
+      return fetchPage(paginaPedido, pageSizePedido);
     }
-    return normalizeControlFacturasResult(response.data);
+
+    const first = await fetchPage(1, pageSizePedido);
+    const facturas = [...first.facturas];
+    const apiPageSize =
+      first.pageSize > 0 ? first.pageSize : pageSizePedido;
+    const totalConfiable =
+      first.pageSize === pageSizePedido && first.total > 0;
+    const total = totalConfiable ? first.total : Math.max(first.total, facturas.length);
+    const pagesNeeded = Math.max(
+      1,
+      Math.ceil(total / Math.max(apiPageSize, 1)),
+    );
+
+    if (totalConfiable && facturas.length < total) {
+      const extraPages = Math.min(
+        pagesNeeded - 1,
+        CONTROL_FACTURAS_MAX_PAGES - 1,
+      );
+      if (extraPages > 0) {
+        const rest = await Promise.all(
+          Array.from({ length: extraPages }, (_, i) =>
+            fetchPage(i + 2, pageSizePedido),
+          ),
+        );
+        for (const page of rest) facturas.push(...page.facturas);
+      }
+    } else if (!totalConfiable && facturas.length >= apiPageSize) {
+      for (let page = 2; page <= CONTROL_FACTURAS_MAX_PAGES; page += 1) {
+        const next = await fetchPage(page, pageSizePedido);
+        facturas.push(...next.facturas);
+        if (next.facturas.length < apiPageSize) break;
+      }
+    }
+
+    const vistos = new Set<string>();
+    const unicas: ControlFacturaItem[] = [];
+    for (const fila of facturas) {
+      const clave = `${(fila.sociedad ?? "").trim().toUpperCase()}::${fila.docNum}::${(fila.whsCode ?? "").trim().toUpperCase()}`;
+      if (vistos.has(clave)) continue;
+      vistos.add(clave);
+      unicas.push(fila);
+    }
+
+    return {
+      ...first,
+      facturas: unicas,
+      total: Math.max(total, unicas.length),
+      page: 1,
+      pageSize: unicas.length,
+    };
   },
 
   /**
